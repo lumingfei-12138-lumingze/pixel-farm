@@ -81,13 +81,13 @@ import {
   loadFromLocalStorage,
   clearLocalStorage,
 } from './storage.js';
-import { loadAllAssets, getImageUrl } from './assets.js';
+import { createAssetStore, startAssetLoading, getImageUrl } from './assets.js';
 import { createRenderer } from './renderer.js';
 import { createAudio } from './audio.js';
 
-// ---- Boot state ----
+// ---- Boot state (synchronous, zero top-level await so mobile WebViews never hang!) ----
 const canvas = document.getElementById('game-canvas');
-const assets = await loadAllAssets();
+const assets = createAssetStore();
 const renderer = createRenderer(canvas, assets);
 const audio = createAudio();
 
@@ -137,6 +137,7 @@ const elBtnJoy = document.getElementById('btn-joy-toggle');
 const elJoy = document.getElementById('virtual-joy');
 const elJoyKnob = document.getElementById('joy-knob');
 const elHint = document.getElementById('context-hint');
+const elLoadingBadge = document.getElementById('loading-badge');
 const elToast = document.getElementById('toast');
 const elFarmTray = document.getElementById('tray-farm');
 const elSeedPicker = document.getElementById('picker-seeds');
@@ -1332,9 +1333,43 @@ function loop(rafNow) {
   requestAnimationFrame(loop);
 }
 
-updateHud();
-setTab('farm');
-requestAnimationFrame(loop);
+function boot() {
+  try {
+    updateHud();
+    setTab('farm');
+    requestAnimationFrame(loop);
+
+    startAssetLoading(assets, (prog) => {
+      if (elLoadingBadge) {
+        if (prog.coreReady) {
+          elLoadingBadge.classList.add('hidden');
+        } else {
+          elLoadingBadge.textContent = `加载农场贴图 ${prog.coreDone}/${prog.coreTotal}`;
+        }
+      }
+      if (
+        activeTab === 'pet' &&
+        (prog.key === 'pet_golden' || prog.key === 'pet_cat' || prog.key === 'pet_corgi')
+      ) {
+        renderPetDrawer();
+      }
+      if (activeTab === 'decor' && prog.key === 'prop_sprinkler_sheet') {
+        renderDecorDrawer();
+      }
+    }).catch(() => {
+      if (elLoadingBadge) elLoadingBadge.classList.add('hidden');
+    });
+  } catch (err) {
+    if (elLoadingBadge) {
+      elLoadingBadge.textContent = '加载异常，请刷新重试';
+    }
+    if (elHint) {
+      elHint.textContent = String(err?.message || err);
+    }
+  }
+}
+
+boot();
 
 if (
   'serviceWorker' in navigator &&

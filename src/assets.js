@@ -1,6 +1,6 @@
-// Local CC0 & custom pixel asset loader (100% offline, zero external URLs)
+// Local CC0 & custom pixel asset loader (non-blocking, priority queue, timeout + retry)
 
-const IMAGE_MANIFEST = {
+export const IMAGE_MANIFEST = {
   // Farmer & pets
   poppy: './assets/honeybell/poppy.png',
   pet_golden: './assets/custom/golden-retriever.png',
@@ -39,7 +39,6 @@ const IMAGE_MANIFEST = {
   prop_flower_pot: './assets/honeybell/props/flower-pot.png',
   prop_red_rose_bush: './assets/honeybell/props/red-rose-bush.png',
   prop_sprinkler_sheet: './assets/honeybell/sprinkler.png',
-  // Icon preview for sprinkler in shop card
   prop_sprinkler: './assets/honeybell/props/watering-can.png',
 
   // Crops & tiny details
@@ -91,17 +90,87 @@ const IMAGE_MANIFEST = {
   custom_pet_bowl: './assets/custom/pet-bowl.png',
 };
 
+// Priority sprites needed for the very first outdoor screen
+export const CORE_ASSET_KEYS = [
+  'soil_tiles',
+  'sand_tiles',
+  'sea_tiles',
+  'cottage',
+  'poppy',
+  'pet_golden',
+  'outfit_bow',
+  'tree_cherry',
+  'tree_oak',
+  'tree_apple',
+  'prop_stone_well',
+  'prop_honey_crate',
+  'prop_stepping_stones',
+  'prop_picket_fence',
+  'prop_garden_bench',
+  'prop_sunflowers',
+  'prop_red_rose_bush',
+  'prop_lavender',
+  'prop_lily_pond',
+  'prop_flower_wheelbarrow',
+  'crop_seedling',
+  'crop_carrots',
+  'grass_tuft',
+];
+
+const CORE_SET = new Set(CORE_ASSET_KEYS);
+
 export function getImageUrl(key) {
   return IMAGE_MANIFEST[key] || '';
 }
 
-function loadImage(src) {
+export function createAssetStore() {
+  const total = Object.keys(IMAGE_MANIFEST).length;
+  return {
+    pet_thumbs: {},
+    _coreDone: 0,
+    _coreTotal: CORE_ASSET_KEYS.length,
+    _done: 0,
+    _total: total,
+    _coreReady: false,
+  };
+}
+
+function loadImageOnce(src, timeoutMs) {
   return new Promise((resolve) => {
+    let settled = false;
     const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => resolve(null);
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      img.onload = null;
+      img.onerror = null;
+      img.src = '';
+      resolve(null);
+    }, timeoutMs);
+
+    img.onload = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(null);
+    };
     img.src = src;
   });
+}
+
+async function loadImageSafe(src, timeoutMs = 8000, retries = 1) {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const url = attempt === 0 ? src : `${src}${src.includes('?') ? '&' : '?'}r=${attempt}`;
+    const img = await loadImageOnce(url, timeoutMs);
+    if (img) return img;
+  }
+  return null;
 }
 
 /**
@@ -110,58 +179,37 @@ function loadImage(src) {
  */
 function buildWetSoilAtlas(dryImg) {
   if (!dryImg) return null;
-  const c = document.createElement('canvas');
-  c.width = dryImg.width;
-  c.height = dryImg.height;
-  const ctx = c.getContext('2d');
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(dryImg, 0, 0);
-  const imgData = ctx.getImageData(0, 0, c.width, c.height);
-  const d = imgData.data;
-  for (let i = 0; i < d.length; i += 4) {
-    const r = d[i];
-    const g = d[i + 1];
-    const b = d[i + 2];
-    const a = d[i + 3];
-    if (a < 10) continue;
-    // Detect warm brown soil pixels (red meaningfully higher than green) and darken them
-    if (r > g + 12 && r > b + 20) {
-      d[i] = Math.round(r * 0.56);
-      d[i + 1] = Math.round(g * 0.5);
-      d[i + 2] = Math.round(b * 0.48);
-    }
-  }
-  ctx.putImageData(imgData, 0, 0);
-  return c;
-}
-
-export async function loadAllAssets() {
-  const images = {};
-  const entries = Object.entries(IMAGE_MANIFEST);
-  await Promise.all(
-    entries.map(async ([key, src]) => {
-      images[key] = await loadImage(src);
-    })
-  );
-
-  // Build wet soil tinted atlas once
-  images.soil_tiles_wet = buildWetSoilAtlas(images.soil_tiles);
-
-  // Pre-build a crisp first-frame thumbnail data URL for sprinkler shop UI
-  if (images.prop_sprinkler_sheet) {
+  try {
     const c = document.createElement('canvas');
-    c.width = 48;
-    c.height = 48;
+    c.width = dryImg.width;
+    c.height = dryImg.height;
     const ctx = c.getContext('2d');
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(images.prop_sprinkler_sheet, 0, 0, 64, 64, 0, 0, 48, 48);
-    images.sprinkler_icon_url = c.toDataURL('image/png');
+    ctx.drawImage(dryImg, 0, 0);
+    const imgData = ctx.getImageData(0, 0, c.width, c.height);
+    const d = imgData.data;
+    for (let i = 0; i < d.length; i += 4) {
+      const r = d[i];
+      const g = d[i + 1];
+      const b = d[i + 2];
+      const a = d[i + 3];
+      if (a < 10) continue;
+      if (r > g + 12 && r > b + 20) {
+        d[i] = Math.round(r * 0.56);
+        d[i + 1] = Math.round(g * 0.5);
+        d[i + 2] = Math.round(b * 0.48);
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+    return c;
+  } catch {
+    return null;
   }
+}
 
-  // Also pre-build clean idle portrait thumbnails for pets in HUD/drawer
-  images.pet_thumbs = {};
-  const makeThumb = (sheet, cell, sx = 0, sy = 0) => {
-    if (!sheet) return '';
+function makeThumb(sheet, cell, sx = 0, sy = 0) {
+  if (!sheet) return '';
+  try {
     const c = document.createElement('canvas');
     c.width = 48;
     c.height = 48;
@@ -169,10 +217,66 @@ export async function loadAllAssets() {
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(sheet, sx, sy, cell, cell, 0, 0, 48, 48);
     return c.toDataURL('image/png');
-  };
-  images.pet_thumbs.golden = makeThumb(images.pet_golden, 64, 0, 0);
-  images.pet_thumbs.cat = makeThumb(images.pet_cat, 64, 0, 0);
-  images.pet_thumbs.corgi = makeThumb(images.pet_corgi, 48, 0, 48);
+  } catch {
+    return '';
+  }
+}
 
-  return images;
+function buildDerivedAsset(assets, key, img) {
+  if (!img) return;
+  if (key === 'soil_tiles') {
+    assets.soil_tiles_wet = buildWetSoilAtlas(img);
+  } else if (key === 'prop_sprinkler_sheet') {
+    assets.sprinkler_icon_url = makeThumb(img, 64, 0, 0);
+  } else if (key === 'pet_golden') {
+    assets.pet_thumbs.golden = makeThumb(img, 64, 0, 0);
+  } else if (key === 'pet_cat') {
+    assets.pet_thumbs.cat = makeThumb(img, 64, 0, 0);
+  } else if (key === 'pet_corgi') {
+    assets.pet_thumbs.corgi = makeThumb(img, 48, 0, 48);
+  }
+}
+
+/**
+ * Progressively loads CORE_ASSET_KEYS first, then streams remaining sprites in the background.
+ * Bounded concurrency (6) + per-image timeout/retry guarantees slow mobile WebViews never hang.
+ */
+export function startAssetLoading(assets, onProgress = null, concurrency = 6) {
+  const restKeys = Object.keys(IMAGE_MANIFEST).filter((k) => !CORE_SET.has(k));
+  const queue = [...CORE_ASSET_KEYS, ...restKeys];
+
+  async function worker() {
+    while (queue.length > 0) {
+      const key = queue.shift();
+      const src = IMAGE_MANIFEST[key];
+      const img = await loadImageSafe(src, 8000, 1);
+      if (img) {
+        assets[key] = img;
+        buildDerivedAsset(assets, key, img);
+      }
+      assets._done += 1;
+      if (CORE_SET.has(key)) {
+        assets._coreDone += 1;
+        if (assets._coreDone >= assets._coreTotal) {
+          assets._coreReady = true;
+        }
+      }
+      if (onProgress) {
+        onProgress({
+          key,
+          coreDone: assets._coreDone,
+          coreTotal: assets._coreTotal,
+          done: assets._done,
+          total: assets._total,
+          coreReady: assets._coreReady,
+        });
+      }
+    }
+  }
+
+  const workers = Array.from({ length: Math.max(1, concurrency) }, () => worker());
+  return Promise.all(workers).then(() => {
+    assets._coreReady = true;
+    return assets;
+  });
 }
