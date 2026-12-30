@@ -1,4 +1,5 @@
 import {
+  APP_VERSION,
   TILE_SIZE,
   CROPS,
   CROP_ORDER,
@@ -231,7 +232,7 @@ function updateHint() {
     if (state.scene === 'indoor') {
       elHint.textContent = '点红木床睡觉推进生长 · 点门口地毯出门';
     } else if (state.selectedTool === 'smart') {
-      elHint.textContent = '漫步模式：点草地只走路 · 点耕地/设施自动互动 · 挖新地请切「锄头」';
+      elHint.textContent = '漫步：点草地只走路 · 点耕地/设施互动 · 挖地切「锄头」';
     } else if (state.selectedTool === 'hoe') {
       elHint.textContent = '⛏️ 开垦模式 (-4⚡)：点亮框草地或杂草挖地 · 再点「锄头」退回漫步';
     } else if (state.selectedTool === 'water') {
@@ -1741,13 +1742,61 @@ function boot() {
 
 boot();
 
+let appReloading = false;
+
+// Clean internal ?_u=... update token from the address bar so the URL stays permanently clean
+try {
+  if (new URLSearchParams(location.search).has('_u')) {
+    history.replaceState(null, '', location.pathname);
+  }
+} catch {
+  // Ignore history restrictions in sandboxed viewers
+}
+
+async function checkForAppUpdate() {
+  if (location.protocol !== 'http:' && location.protocol !== 'https:') return;
+  try {
+    const res = await fetch(`./version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    if (!data || typeof data.v !== 'number' || data.v <= APP_VERSION) return;
+    const reloadKey = 'pixel_farm_reloaded_v';
+    if (sessionStorage.getItem(reloadKey) === String(data.v)) return;
+    sessionStorage.setItem(reloadKey, String(data.v));
+    appReloading = true;
+    persist();
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+    location.replace(`${location.pathname}?_u=${data.v}`);
+  } catch {
+    // Offline or blocked — stay silently on the cached working version
+  }
+}
+
+setTimeout(() => {
+  checkForAppUpdate().catch(() => {});
+}, 1200);
+
 if (
   'serviceWorker' in navigator &&
   (location.protocol === 'https:' ||
     location.hostname === 'localhost' ||
     location.hostname === '127.0.0.1')
 ) {
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || appReloading) return;
+    appReloading = true;
+    persist();
+    location.reload();
+  });
+
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    navigator.serviceWorker
+      .register('./sw.js', { updateViaCache: 'none' })
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
   });
 }

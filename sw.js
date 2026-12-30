@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stardew-pocket-v11';
+const CACHE_NAME = 'stardew-pocket-v12';
 
 const PRECACHE = [
   './',
@@ -43,12 +43,18 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
+  // Always bypass cache for version check manifest
+  if (url.pathname.endsWith('/version.json')) {
+    event.respondWith(fetch(req, { cache: 'no-store' }));
+    return;
+  }
+
   const isStaticMedia = url.pathname.includes('/assets/') || url.pathname.includes('/icons/');
 
   if (isStaticMedia) {
     // Cache-first for heavy static sprites/icons
     event.respondWith(
-      caches.match(req).then((cached) => {
+      caches.match(req, { ignoreSearch: true }).then((cached) => {
         if (cached) return cached;
         return fetch(req).then((resp) => {
           if (resp && resp.status === 200 && resp.type === 'basic') {
@@ -62,9 +68,9 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first with offline cache fallback for HTML/CSS/JS so updates never serve stale mixed versions
+  // Network-first with strict revalidation & offline cache fallback for HTML/CSS/JS
   event.respondWith(
-    fetch(req)
+    fetch(req, { cache: 'no-cache' })
       .then((resp) => {
         if (resp && resp.status === 200 && resp.type === 'basic') {
           const copy = resp.clone();
@@ -72,6 +78,6 @@ self.addEventListener('fetch', (event) => {
         }
         return resp;
       })
-      .catch(() => caches.match(req))
+      .catch(() => caches.match(req, { ignoreSearch: true }))
   );
 });

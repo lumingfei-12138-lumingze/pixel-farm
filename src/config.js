@@ -1,3 +1,5 @@
+export const APP_VERSION = 12;
+
 export const TILE_SIZE = 32;
 export const VIEW_COLS = 9;
 export const VIEW_ROWS = 13;
