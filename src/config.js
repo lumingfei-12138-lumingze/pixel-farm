@@ -130,6 +130,71 @@ export const QUALITY_INFO = {
   gold: { id: 'gold', label: '金星', mult: 1.5, staminaGain: 28, color: '#ffd94a' },
 };
 
+// Seasons (7 days per season) & Rainy weather
+export const DAYS_PER_SEASON = 7;
+export const RAIN_CHANCE = 0.3;
+export const SEASONS = [
+  { id: 'spring', name: '春', icon: '🌸', tint: 'rgba(255, 210, 226, 0.05)' },
+  { id: 'summer', name: '夏', icon: '☀️', tint: 'rgba(255, 232, 130, 0.06)' },
+  { id: 'autumn', name: '秋', icon: '🍁', tint: 'rgba(235, 136, 52, 0.11)' },
+  { id: 'winter', name: '冬', icon: '❄️', tint: 'rgba(180, 220, 255, 0.12)' },
+];
+
+// 5 Fishing species (pier / ocean)
+export const FISH_SPECIES = {
+  sardine: { id: 'sardine', name: '沙丁鱼', sellPrice: 22, staminaGain: 14, sprite: 'icon_fish', color: '#78b8de', speed: 0.9, weight: 35, rarity: '常见' },
+  sea_bass: { id: 'sea_bass', name: '海鲈鱼', sellPrice: 40, staminaGain: 18, sprite: 'icon_fish', color: '#589fc4', speed: 1.15, weight: 28, rarity: '常见' },
+  clownfish: { id: 'clownfish', name: '小丑鱼', sellPrice: 55, staminaGain: 20, sprite: 'icon_fish', color: '#f58c38', speed: 1.35, weight: 20, rarity: '少见' },
+  tuna: { id: 'tuna', name: '金枪鱼', sellPrice: 82, staminaGain: 26, sprite: 'icon_fish', color: '#4576b8', speed: 1.65, weight: 12, rarity: '稀有' },
+  gold_koi: { id: 'gold_koi', name: '锦鲤王', sellPrice: 145, staminaGain: 34, sprite: 'icon_fish', color: '#ffd447', speed: 1.9, weight: 5, rarity: '传说' },
+};
+export const FISH_ORDER = ['sardine', 'sea_bass', 'clownfish', 'tuna', 'gold_koi'];
+
+// Beach foraging items
+export const FORAGE_ITEMS = {
+  seashell: { id: 'seashell', name: '贝壳', sellPrice: 18, staminaGain: 10, sprite: 'detail_seashell', color: '#f5d9c6' },
+  starfish: { id: 'starfish', name: '海星', sellPrice: 28, staminaGain: 12, sprite: 'detail_starfish', color: '#f58c6c' },
+};
+export const FORAGE_ORDER = ['seashell', 'starfish'];
+
+// Artisan & animal products
+export const ARTISAN_ITEMS = {
+  egg: { id: 'egg', name: '土鸡蛋', sellPrice: 32, staminaGain: 22, sprite: 'icon_egg', color: '#fff2d0' },
+  jam: { id: 'jam', name: '鲜果酱', sellPrice: 60, staminaGain: 32, sprite: 'ui_honey', color: '#f5b041' },
+};
+export const ARTISAN_ORDER = ['egg', 'jam'];
+
+// Unified 17-entry collection catalog
+export const COLLECTION_ITEMS = [
+  ...CROP_ORDER,
+  ...FISH_ORDER,
+  ...FORAGE_ORDER,
+  ...ARTISAN_ORDER,
+];
+
+export function getItemInfo(itemId) {
+  if (CROPS[itemId]) {
+    const c = CROPS[itemId];
+    return { id: c.id, category: 'crop', name: c.name, sellPrice: c.sellPrice, staminaGain: 18, sprite: c.sprite, color: c.color };
+  }
+  if (FISH_SPECIES[itemId]) {
+    const f = FISH_SPECIES[itemId];
+    return { id: f.id, category: 'fish', name: f.name, sellPrice: f.sellPrice, staminaGain: f.staminaGain, sprite: f.sprite, color: f.color };
+  }
+  if (FORAGE_ITEMS[itemId]) {
+    const g = FORAGE_ITEMS[itemId];
+    return { id: g.id, category: 'forage', name: g.name, sellPrice: g.sellPrice, staminaGain: g.staminaGain, sprite: g.sprite, color: g.color };
+  }
+  if (ARTISAN_ITEMS[itemId]) {
+    const a = ARTISAN_ITEMS[itemId];
+    return { id: a.id, category: 'artisan', name: a.name, sellPrice: a.sellPrice, staminaGain: a.staminaGain, sprite: a.sprite, color: a.color };
+  }
+  return null;
+}
+
+export const PIP_SHEET = { cell: 32, cols: 8, frames: 8 };
+export const BOAT_SHEET = { cell: 128, cols: 8, frames: 8 };
+
 // Furniture catalog across Outdoor and Indoor scenes
 export const FURNITURE = {
   // Outdoor
@@ -205,6 +270,19 @@ export const FURNITURE = {
     solid: false,
     layer: 'entity',
     desc: '浪漫的花园装饰拱门',
+  },
+  preserves_jar: {
+    id: 'preserves_jar',
+    scene: 'outdoor',
+    name: '果酱木桶',
+    price: 65,
+    sprite: 'int_barrel_keg',
+    w: 32,
+    h: 36,
+    solid: true,
+    layer: 'entity',
+    isBarrel: true,
+    desc: '投入作物酿出2.5倍价鲜果酱',
   },
 
   // Indoor
@@ -430,6 +508,7 @@ export const OUTDOOR_FURNITURE_ORDER = [
   'flower_pot',
   'scarecrow',
   'sprinkler',
+  'preserves_jar',
   'rose_arch',
 ];
 
@@ -566,8 +645,13 @@ export const HUNGER_DECAY_PER_MINUTE = 0.25;
 export const HUNGER_FLOOR = 15;
 export const MAX_PETS = 2;
 
+export const COOP_COST = 120;
+export const FISH_STAMINA = 3;
+export const BARREL_BREW_SECONDS = 25;
+export const BEACH_MAX_ITEMS = 4;
+
 export const CREDITS_LIST = [
-  { name: 'Honeybell Seaside Farm & Christmas Village (CC0)', desc: '草帽农夫、Blob47 耕地/海边、建筑树木、作物、洒水器、橘猫与木纹 UI' },
-  { name: 'RPG Pixel Pack (CC0 美术)', desc: '室内床、沙发、书架、壁炉、地毯、灯具、绿植与门窗家具' },
-  { name: '金毛 & 宠物家具定制素材', desc: '金毛巡回犬精灵表、猫爬架、藤编宠物窝、双格食水盆与配饰' },
+  { name: 'Honeybell Seaside Farm & Christmas Village (CC0)', desc: '草帽农夫、Blob47 耕地/海边、栈桥帆船、鸡舍母鸡、公告牌、作物贝壳与木纹 UI' },
+  { name: 'RPG Pixel Pack (CC0 美术)', desc: '室内床、沙发、书架、壁炉、地毯、灯具、绿植、果酱木桶与门窗家具' },
+  { name: '金毛 & 宠物家具定制素材', desc: '金毛巡回犬精灵表、猫爬架、藤编宠物窝、双格食水盆、配饰与小鱼/鸡蛋图标' },
 ];

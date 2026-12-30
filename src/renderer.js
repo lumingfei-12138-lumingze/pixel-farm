@@ -12,12 +12,17 @@ import {
   FLOORINGS,
   OUTFITS,
   POPPY_SHEET,
+  PIP_SHEET,
+  BOAT_SHEET,
   PET_SPECIES,
 } from './config.js';
 import {
   COTTAGE_RECT,
   WELL_TILE,
   SHIPPING_BIN_TILE,
+  SIGNPOST_TILE,
+  COOP_TILE,
+  BOAT_TILE,
   OUTDOOR_TREES,
   OUTDOOR_STATIC_PROPS,
   PATH_STONES,
@@ -28,7 +33,17 @@ import {
   computeBlob47Mask,
   blob47MaskToIndex,
 } from './maps.js';
-import { getSoilAt, getWeedAt, getCropStage, isCropReady, getFurnitureList, isDecoratableTile } from './state.js';
+import {
+  getSoilAt,
+  getWeedAt,
+  getCropStage,
+  isCropReady,
+  getFurnitureList,
+  isDecoratableTile,
+  getSeason,
+  canFulfillOrder,
+  isBarrelReady,
+} from './state.js';
 
 function tileHash(x, y) {
   let n = x * 374761393 + y * 668265263;
@@ -67,6 +82,14 @@ export function createRenderer(canvas, assets) {
     { x: 340, y: 360, vx: -10, vy: 7, sprite: 'butterfly_orange', phase: 2.1 },
     { x: 250, y: 460, vx: 9, vy: -6, sprite: 'butterfly_blue', phase: 4.3 },
   ];
+
+  // Lightweight rain streaks (viewport-space)
+  const rainDrops = Array.from({ length: 34 }, () => ({
+    x: Math.random() * VIEW_W,
+    y: Math.random() * VIEW_H,
+    speed: 220 + Math.random() * 110,
+    len: 8 + Math.random() * 6,
+  }));
 
   function snapCamera(player, scene) {
     const target = computeCameraTarget(player, scene);
@@ -144,11 +167,23 @@ export function createRenderer(canvas, assets) {
     fadeAlpha = Math.max(0, Math.min(1, alpha));
   }
 
-  function updateEffects(dt, scene) {
+  function updateEffects(dt, scene, weather = 'sunny') {
     const cdt = Math.min(dt, 0.08);
     if (tapReticle) {
       tapReticle.life -= cdt;
       if (tapReticle.life <= 0) tapReticle = null;
+    }
+
+    if (scene === 'outdoor' && weather === 'rain') {
+      for (const d of rainDrops) {
+        d.x -= d.speed * 0.16 * cdt;
+        d.y += d.speed * cdt;
+        if (d.y > VIEW_H + 10) {
+          d.y = -12;
+          d.x = Math.random() * (VIEW_W + 40);
+        }
+        if (d.x < -10) d.x = VIEW_W + 10;
+      }
     }
 
     if (scene === 'outdoor') {
@@ -329,6 +364,39 @@ export function createRenderer(canvas, assets) {
         if (x >= COTTAGE_RECT.x && x < COTTAGE_RECT.x + COTTAGE_RECT.w) continue;
         ctx.drawImage(assets.prop_picket_fence, x * TILE_SIZE - 4, 0, 40, 36);
       }
+    }
+
+    // Wooden fishing pier bridging beach (14,11) into ocean (15,11)
+    // Crop bottom planks region (y=80..128) of 128x128 pier.png so there is zero empty offset
+    if (assets.prop_pier) {
+      ctx.drawImage(
+        assets.prop_pier,
+        0,
+        80,
+        128,
+        48,
+        Math.round(13.8 * TILE_SIZE),
+        Math.round(11 * TILE_SIZE - 4),
+        88,
+        38
+      );
+    }
+
+    // Rocking seaside sailboat moored offshore
+    if (assets.sailboat) {
+      const col = Math.floor(timeSec * 3.5) % BOAT_SHEET.frames;
+      const bob = Math.sin(timeSec * 2.1) * 2.5;
+      ctx.drawImage(
+        assets.sailboat,
+        col * BOAT_SHEET.cell,
+        0,
+        BOAT_SHEET.cell,
+        BOAT_SHEET.cell,
+        Math.round((BOAT_TILE.x - 1.0) * TILE_SIZE),
+        Math.round(BOAT_TILE.y * TILE_SIZE + bob),
+        92,
+        92
+      );
     }
   }
 
@@ -705,6 +773,97 @@ export function createRenderer(canvas, assets) {
         });
       }
 
+      // Daily orders signpost (with ! or ready check badge)
+      if (assets.prop_signpost) {
+        const orders = state.dailyOrders || [];
+        const hasReady = orders.some((o) => canFulfillOrder(state, o));
+        const hasPending = orders.some((o) => !o.done);
+        drawList.push({
+          sortY: (SIGNPOST_TILE.y + 0.92) * TILE_SIZE,
+          draw: () => {
+            const sx = SIGNPOST_TILE.x * TILE_SIZE - 2;
+            const sy = SIGNPOST_TILE.y * TILE_SIZE - 10;
+            ctx.drawImage(assets.prop_signpost, sx, sy, 38, 42);
+            if (hasPending) {
+              const bob = Math.sin(timeSec * 5) * 2;
+              const bx = sx + 22;
+              const by = sy - 2 + bob;
+              ctx.fillStyle = hasReady ? '#4da83a' : '#ffd24d';
+              ctx.strokeStyle = '#3b2213';
+              ctx.lineWidth = 1.5;
+              ctx.beginPath();
+              ctx.arc(bx, by, 7, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+              ctx.font = 'bold 10px monospace';
+              ctx.textAlign = 'center';
+              ctx.fillStyle = hasReady ? '#fff' : '#3b2213';
+              ctx.fillText(hasReady ? '✓' : '!', bx, by + 3.5);
+            }
+          },
+        });
+      }
+
+      // Chicken coop + 2 animated pecking hens + daily eggs
+      if (state.hasCoop && assets.prop_chicken_coop) {
+        drawList.push({
+          sortY: (COOP_TILE.y + 0.95) * TILE_SIZE,
+          draw: () => {
+            const cx = COOP_TILE.x * TILE_SIZE - 12;
+            const cy = COOP_TILE.y * TILE_SIZE - 22;
+            ctx.fillStyle = 'rgba(28, 16, 8, 0.22)';
+            ctx.beginPath();
+            ctx.ellipse(cx + 30, cy + 54, 26, 7, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.drawImage(assets.prop_chicken_coop, cx, cy, 60, 60);
+          },
+        });
+        if (assets.pip_hen) {
+          const hens = [
+            { bx: COOP_TILE.x * TILE_SIZE - 4, by: (COOP_TILE.y + 1.0) * TILE_SIZE, phase: 0, dir: 1 },
+            { bx: (COOP_TILE.x + 1.1) * TILE_SIZE, by: (COOP_TILE.y + 0.9) * TILE_SIZE, phase: 2.3, dir: -1 },
+          ];
+          for (const h of hens) {
+            drawList.push({
+              sortY: h.by + 16,
+              draw: () => {
+                const col = Math.floor(timeSec * 5 + h.phase) % PIP_SHEET.frames;
+                const hopX = Math.sin(timeSec * 0.9 + h.phase) * 6;
+                ctx.save();
+                ctx.translate(Math.round(h.bx + hopX + 12), Math.round(h.by + 12));
+                if (h.dir < 0) ctx.scale(-1, 1);
+                ctx.drawImage(assets.pip_hen, col * PIP_SHEET.cell, 0, PIP_SHEET.cell, PIP_SHEET.cell, -14, -22, 26, 26);
+                ctx.restore();
+              },
+            });
+          }
+        }
+        for (const egg of state.coopEggs || []) {
+          if (!assets.icon_egg) continue;
+          drawList.push({
+            sortY: (egg.y + 0.85) * TILE_SIZE,
+            draw: () => {
+              const bob = Math.sin(timeSec * 5 + egg.x) * 1.5;
+              ctx.drawImage(assets.icon_egg, egg.x * TILE_SIZE + 5, egg.y * TILE_SIZE + 6 + bob, 22, 22);
+            },
+          });
+        }
+      }
+
+      // Beach foraging items (seashells & starfish)
+      for (const it of state.beachItems || []) {
+        const key = it.itemId === 'starfish' ? 'detail_starfish' : 'detail_seashell';
+        const img = assets[key];
+        if (!img) continue;
+        drawList.push({
+          sortY: (it.y + 0.85) * TILE_SIZE,
+          draw: () => {
+            const bob = Math.sin(timeSec * 4 + it.y) * 1.2;
+            ctx.drawImage(img, it.x * TILE_SIZE + 6, it.y * TILE_SIZE + 6 + bob, 20, 20);
+          },
+        });
+      }
+
       // Clearable weeds / pebbles
       for (const w of Object.values(state.weeds)) {
         const key = w.kind === 'pebbles' ? 'detail_pebbles' : w.kind === 'clover' ? 'detail_clover' : w.kind === 'daisy' ? 'detail_daisy' : 'grass_tuft';
@@ -748,6 +907,41 @@ export function createRenderer(canvas, assets) {
           ctx.beginPath();
           ctx.ellipse(cx, baseY - 2, def.w * 0.36, 5, 0, 0, Math.PI * 2);
           ctx.fill();
+
+          if (def.isBarrel) {
+            const job = state.barrelJobs && state.barrelJobs[f.uid];
+            const nowMs = Date.now();
+            const brewing = job && !isBarrelReady(job, nowMs);
+            const ready = job && isBarrelReady(job, nowMs);
+            const wobbleX = brewing ? 1 + Math.sin(timeSec * 12) * 0.06 : 1;
+            const wobbleY = brewing ? 1 - Math.sin(timeSec * 12) * 0.06 : 1;
+            ctx.save();
+            ctx.translate(Math.round(cx), Math.round(baseY));
+            ctx.scale(wobbleX, wobbleY);
+            ctx.drawImage(img, -def.w / 2, -def.h, def.w, def.h);
+            ctx.restore();
+
+            if (ready && assets.ui_honey) {
+              const bob = Math.sin(timeSec * 6) * 2.5;
+              const by = baseY - def.h - 14 + bob;
+              ctx.fillStyle = 'rgba(255, 245, 200, 0.92)';
+              ctx.strokeStyle = '#3b2213';
+              ctx.lineWidth = 1.5;
+              ctx.beginPath();
+              ctx.arc(cx, by, 11, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+              ctx.drawImage(assets.ui_honey, Math.round(cx - 8), Math.round(by - 8), 16, 16);
+            } else if (brewing) {
+              const pct = Math.max(0, Math.min(1, (nowMs - job.startedAt) / Math.max(1, job.readyAt - job.startedAt)));
+              ctx.fillStyle = '#3b2213';
+              ctx.fillRect(Math.round(cx - 12), Math.round(baseY - def.h - 7), 24, 5);
+              ctx.fillStyle = '#ffd24d';
+              ctx.fillRect(Math.round(cx - 11), Math.round(baseY - def.h - 6), Math.round(22 * pct), 3);
+            }
+            return;
+          }
+
           ctx.drawImage(img, Math.round(cx - def.w / 2), Math.round(baseY - def.h), def.w, def.h);
 
           // Warm glow for fireplace & floor lamp
@@ -784,7 +978,8 @@ export function createRenderer(canvas, assets) {
     for (const item of drawList) item.draw();
   }
 
-  function drawWorldEffects(scene, sunset) {
+  function drawWorldEffects(state, sunset) {
+    const scene = state.scene;
     if (scene === 'outdoor') {
       // Chimney smoke puffs
       for (const s of smoke) {
@@ -793,12 +988,14 @@ export function createRenderer(canvas, assets) {
         const r = 3 + (s.life / s.maxLife) * 6;
         ctx.fillRect(Math.round(s.x - r / 2), Math.round(s.y - r / 2), Math.round(r), Math.round(r));
       }
-      // Ambient butterflies
-      for (const b of butterflies) {
-        const img = assets[b.sprite];
-        if (!img) continue;
-        const flap = 0.7 + Math.abs(Math.sin(b.phase)) * 0.4;
-        ctx.drawImage(img, Math.round(b.x), Math.round(b.y), Math.round(14 * flap), 14);
+      // Ambient butterflies (skip during rain!)
+      if (state.weather !== 'rain') {
+        for (const b of butterflies) {
+          const img = assets[b.sprite];
+          if (!img) continue;
+          const flap = 0.7 + Math.abs(Math.sin(b.phase)) * 0.4;
+          ctx.drawImage(img, Math.round(b.x), Math.round(b.y), Math.round(14 * flap), 14);
+        }
       }
     }
 
@@ -835,6 +1032,19 @@ export function createRenderer(canvas, assets) {
     }
     ctx.globalAlpha = 1;
 
+    // Subtle seasonal atmosphere outdoors
+    if (scene === 'outdoor') {
+      const season = getSeason(state.day);
+      if (season.tint) {
+        ctx.fillStyle = season.tint;
+        ctx.fillRect(camX, camY, VIEW_W, VIEW_H);
+      }
+      if (state.weather === 'rain') {
+        ctx.fillStyle = 'rgba(42, 74, 118, 0.16)';
+        ctx.fillRect(camX, camY, VIEW_W, VIEW_H);
+      }
+    }
+
     // Warm sunset atmosphere
     if (sunset) {
       ctx.fillStyle = scene === 'indoor' ? 'rgba(210, 108, 48, 0.14)' : 'rgba(235, 118, 44, 0.18)';
@@ -844,7 +1054,7 @@ export function createRenderer(canvas, assets) {
 
   function render(state, player, petRuntimes, activeTab, timeSec, dt) {
     ctx.imageSmoothingEnabled = false;
-    updateEffects(dt, state.scene);
+    updateEffects(dt, state.scene, state.weather);
 
     // Smooth camera tracking
     const target = computeCameraTarget(player, state.scene);
@@ -873,9 +1083,21 @@ export function createRenderer(canvas, assets) {
     }
     drawDecorOverlay(state, activeTab, timeSec);
     drawSceneEntities(state, player, petRuntimes, timeSec, sunset);
-    drawWorldEffects(state.scene, sunset);
+    drawWorldEffects(state, sunset);
 
     ctx.restore();
+
+    // Viewport-space rain streaks for crisp performance
+    if (state.scene === 'outdoor' && state.weather === 'rain') {
+      ctx.strokeStyle = 'rgba(210, 240, 255, 0.58)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (const d of rainDrops) {
+        ctx.moveTo(Math.round(d.x), Math.round(d.y));
+        ctx.lineTo(Math.round(d.x - 2), Math.round(d.y + d.len));
+      }
+      ctx.stroke();
+    }
 
     if (fadeAlpha > 0.01) {
       ctx.fillStyle = `rgba(22, 12, 8, ${fadeAlpha.toFixed(3)})`;

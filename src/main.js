@@ -2,6 +2,8 @@ import {
   TILE_SIZE,
   CROPS,
   CROP_ORDER,
+  COLLECTION_ITEMS,
+  getItemInfo,
   QUALITY_INFO,
   FURNITURE,
   OUTDOOR_FURNITURE_ORDER,
@@ -16,22 +18,30 @@ import {
   FERTILIZER_COST,
   FEED_COST,
   ADOPT_SECOND_PET_COST,
+  COOP_COST,
   CREDITS_LIST,
 } from './config.js';
 import {
   WELL_TILE,
   SHIPPING_BIN_TILE,
+  SIGNPOST_TILE,
+  FISH_SPOT_TILE,
+  isPierTile,
+  isWaterTile,
   INDOOR_EXIT_TILE,
   isDoorTrigger,
   isFarmableMeadowTile,
 } from './maps.js';
 import {
   createInitialState,
+  getSeason,
+  getSeasonDay,
   getSoilAt,
   getWeedAt,
   getFurnitureList,
   getFurnitureAt,
-  getCropSellPrice,
+  getItemSellPrice,
+  getBagTotalForItem,
   isCropReady,
   parseBagKey,
   syncOfflineProgress,
@@ -47,6 +57,15 @@ import {
   shipAllHarvested,
   sellHarvestedCropNow,
   getShippingEstimate,
+  pickupBeachItem,
+  canFulfillOrder,
+  completeDailyOrder,
+  startFishingCast,
+  completeFishingCatch,
+  interactBarrel,
+  buyChickenCoop,
+  pickupCoopEgg,
+  claimPetMorningGift,
   sleepUntilMorning,
   switchScene,
   buyFurniture,
@@ -115,10 +134,11 @@ syncPetRuntimes();
 let activeTab = 'farm'; // 'farm' | 'decor' | 'pet' | 'bag'
 let decorSubTab = 'furn'; // 'furn' | 'wall' | 'floor'
 let seedPickerOpen = false;
-let modalMode = null; // null | 'bag' | 'sleep_confirm' | 'morning'
+let modalMode = null; // null | 'bag' | 'orders' | 'fishing' | 'sleep_confirm' | 'morning'
 let lastMorningReport = null;
 let resetArmed = false;
 let sceneTransitioning = false;
+let fishingGame = null; // { fish, barY, barVel, fishY, fishTarget, fishTimer, progress, holding }
 
 // Virtual joystick state
 let joyVec = { x: 0, y: 0 };
@@ -133,6 +153,7 @@ const elStaminaText = document.getElementById('hud-stamina-text');
 const elWater = document.getElementById('hud-water');
 const elBtnSound = document.getElementById('btn-sound');
 const elBtnScene = document.getElementById('btn-scene-switch');
+const elBtnOrders = document.getElementById('btn-orders');
 const elBtnJoy = document.getElementById('btn-joy-toggle');
 const elJoy = document.getElementById('virtual-joy');
 const elJoyKnob = document.getElementById('joy-knob');
@@ -178,7 +199,10 @@ function getFurnThumbUrl(itemId) {
 }
 
 function updateHud() {
-  elDay.textContent = `第${state.day}天`;
+  const season = getSeason(state.day);
+  const sDay = getSeasonDay(state.day);
+  const wIcon = state.weather === 'rain' ? '🌧️' : '☀️';
+  elDay.textContent = `${season.name}·${sDay}天${wIcon}`;
   elCoins.textContent = `${state.coins}G`;
   const pct = Math.max(0, Math.min(100, Math.round((state.stamina / state.maxStamina) * 100)));
   elStaminaFill.style.width = `${pct}%`;
@@ -192,6 +216,11 @@ function updateHud() {
   elWater.textContent = `${state.waterCan}`;
   elBtnSound.textContent = state.soundEnabled ? '🔊' : '🔇';
   elBtnScene.textContent = state.scene === 'outdoor' ? '🏠 进屋' : '🌾 出门';
+  if (elBtnOrders) {
+    const readyOrder = (state.dailyOrders || []).some((o) => canFulfillOrder(state, o));
+    elBtnOrders.classList.toggle('has-ready', readyOrder);
+    elBtnOrders.textContent = readyOrder ? '📋 交付!' : '📋 订单';
+  }
   elBtnJoy.classList.toggle('active', state.joystickEnabled);
   elJoy.classList.toggle('hidden', !state.joystickEnabled);
 }
@@ -201,7 +230,7 @@ function updateHint() {
     if (state.scene === 'indoor') {
       elHint.textContent = '点红木床睡觉推进生长 · 点门口地毯出门';
     } else if (state.selectedTool === 'smart') {
-      elHint.textContent = '点草地走动 · 点耕地种菜/浇水/收获 · 点门进屋';
+      elHint.textContent = '点耕地种收 · 点木桶酿果酱 · 点栈桥钓鱼 · 点沙滩捡贝壳';
     } else if (state.selectedTool === 'hoe') {
       elHint.textContent = '锄头 (-4体力)：点草地或杂草开垦新农田';
     } else if (state.selectedTool === 'water') {
@@ -313,6 +342,19 @@ function renderDecorDrawer() {
       <button type="button" class="subtab-btn ${decorSubTab === 'wall' ? 'active' : ''}" data-dsub="wall">壁纸</button>
       <button type="button" class="subtab-btn ${decorSubTab === 'floor' ? 'active' : ''}" data-dsub="floor">地板</button>
     </div>`;
+  } else {
+    html += `<div class="coop-banner">
+      <img src="${getImageUrl('prop_chicken_coop')}" class="pixel-img" alt="小鸡舍" />
+      <div class="coop-banner-info">
+        <strong>${state.hasCoop ? '小鸡舍已建成 🐔' : '海边小鸡舍'}</strong>
+        <span>${state.hasCoop ? '每天清晨鸡舍前自动产蛋' : '两只母鸡每日产新鲜土鸡蛋'}</span>
+      </div>
+      ${
+        state.hasCoop
+          ? '<span style="font-weight:800;color:#3c7328;padding:0 6px">已拥有</span>'
+          : `<button type="button" class="furn-buy" id="btn-buy-coop" style="padding:5px 10px">建造 ${COOP_COST}G</button>`
+      }
+    </div>`;
   }
 
   html += '<div class="decor-grid">';
@@ -356,6 +398,24 @@ function renderDecorDrawer() {
   }
   html += '</div>';
   elDecorDrawer.innerHTML = html;
+
+  const btnBuyCoop = elDecorDrawer.querySelector('#btn-buy-coop');
+  if (btnBuyCoop) {
+    btnBuyCoop.addEventListener('click', () => {
+      const res = buyChickenCoop(state, Date.now());
+      if (!res.ok) {
+        audio.play('error');
+        showToast(res.reason === 'no_coins' ? `建造小鸡舍需要 ${res.cost}G` : '小鸡舍已经建好了', 'warn');
+        return;
+      }
+      audio.play('morning');
+      pulseCoins();
+      showToast('小鸡舍建成！门口送了你 1 枚新鲜土鸡蛋 🥚');
+      persist();
+      updateHud();
+      renderDecorDrawer();
+    });
+  }
 
   elDecorDrawer.querySelectorAll('[data-dsub]').forEach((b) => {
     b.addEventListener('click', () => {
@@ -561,6 +621,125 @@ function renderModal() {
   elModalPanel.classList.toggle('hidden', !show);
   if (!show) return;
 
+  if (modalMode === 'fishing' && fishingGame) {
+    const f = fishingGame.fish;
+    elModalPanel.innerHTML = `
+      <div class="modal-head">
+        <h3>🎣 海边垂钓 · ${f.rarity}鱼影</h3>
+        <button type="button" class="close-btn" id="m-close">✕</button>
+      </div>
+      <div style="font-size:12px;color:#6e4526;text-align:center">按住下方按钮让<strong>绿色浮条</strong>跟着鱼儿游，右侧集满就上钩！</div>
+      <div class="fishing-arena">
+        <div class="fishing-track" id="fish-track">
+          <div class="fishing-bar" id="fish-bar" style="top:110px"></div>
+          <img src="${getImageUrl(f.sprite)}" class="pixel-img fishing-fish" id="fish-icon" style="top:100px" alt="鱼" />
+        </div>
+        <div class="fishing-prog-track">
+          <div class="fishing-prog-fill" id="fish-prog" style="height:35%"></div>
+        </div>
+      </div>
+      <button type="button" class="fishing-hold-btn" id="btn-fish-hold">按住收线 · 松开下沉</button>
+    `;
+    elModalPanel.querySelector('#m-close').addEventListener('click', closeModal);
+    const btnHold = elModalPanel.querySelector('#btn-fish-hold');
+    const setHold = (val, ev) => {
+      if (ev) ev.preventDefault();
+      if (!fishingGame) return;
+      fishingGame.holding = val;
+      btnHold.classList.toggle('holding', val);
+    };
+    btnHold.addEventListener('pointerdown', (e) => {
+      audio.unlock();
+      setHold(true, e);
+    });
+    btnHold.addEventListener('pointerup', (e) => setHold(false, e));
+    btnHold.addEventListener('pointercancel', (e) => setHold(false, e));
+    btnHold.addEventListener('pointerleave', () => setHold(false));
+    return;
+  }
+
+  if (modalMode === 'orders') {
+    const orders = state.dailyOrders || [];
+    const loyalPet = state.pets.find((p) => p.affection >= 25);
+    const giftReady = Boolean(loyalPet && state.petGiftDay !== state.day);
+    const giftHtml = giftReady
+      ? `<div class="order-card" style="background:#ffeef2;border-color:#d95d7a">
+          <span style="font-size:24px">🎁</span>
+          <div class="order-info">
+            <strong>${loyalPet.name}的晨间小礼物</strong>
+            <span>亲密度已满 Lv.2，毛孩子给你叼来了惊喜！</span>
+          </div>
+          <button type="button" class="btn small primary" id="btn-claim-gift" style="flex:0 0 auto">领取</button>
+        </div>`
+      : '';
+
+    const listHtml = orders
+      .map((o) => {
+        const info = getItemInfo(o.itemId);
+        const have = getBagTotalForItem(state, o.itemId);
+        const ready = canFulfillOrder(state, o);
+        return `<div class="order-card ${o.done ? 'done' : ''}">
+          <img src="${getImageUrl(info?.sprite || 'ui_basket')}" class="pixel-img" alt="${info?.name || o.itemId}" />
+          <div class="order-info">
+            <strong>${o.villager} 需要 ${info?.name || o.itemId} ×${o.qty}</strong>
+            <span>赏金 ${o.rewardCoins}G · +${o.rewardStamina}⚡（背包 ${have}/${o.qty}）</span>
+          </div>
+          ${
+            o.done
+              ? '<span style="font-size:11px;font-weight:800;color:#3c7328">已完成</span>'
+              : `<button type="button" class="btn small ${ready ? 'green' : ''}" data-deliver="${o.id}" ${ready ? '' : 'disabled'} style="flex:0 0 auto">${ready ? '交付' : '缺货'}</button>`
+          }
+        </div>`;
+      })
+      .join('');
+
+    elModalPanel.innerHTML = `
+      <div class="modal-head">
+        <h3>📋 每日村民小订单</h3>
+        <button type="button" class="close-btn" id="m-close">✕</button>
+      </div>
+      ${giftHtml}
+      ${listHtml}
+      <div style="font-size:11px;color:#6e4526">每日睡觉清晨自动刷新 2 张订单；报酬远高于普通售卖价。</div>
+    `;
+    elModalPanel.querySelector('#m-close').addEventListener('click', closeModal);
+    const btnGift = elModalPanel.querySelector('#btn-claim-gift');
+    if (btnGift) {
+      btnGift.addEventListener('click', () => {
+        const r = claimPetMorningGift(state, Date.now());
+        if (r.ok) {
+          audio.play('morning');
+          if (r.kind === 'coins') {
+            pulseCoins();
+            showToast(`${r.pet.name} 叼来了 ${r.coins}G 小金库！`);
+          } else {
+            showToast(`${r.pet.name} 叼来了【${r.item.name}】！`);
+          }
+          persist();
+          updateHud();
+          renderModal();
+        }
+      });
+    }
+    elModalPanel.querySelectorAll('[data-deliver]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const r = completeDailyOrder(state, b.dataset.deliver, Date.now());
+        if (r.ok) {
+          audio.play('buy');
+          pulseCoins();
+          showToast(`交付完成！获得 ${r.order.rewardCoins}G 和 +${r.order.rewardStamina}⚡`);
+          persist();
+          updateHud();
+          renderModal();
+        } else {
+          audio.play('error');
+          showToast('背包里的材料还不够哦', 'warn');
+        }
+      });
+    });
+    return;
+  }
+
   if (modalMode === 'sleep_confirm') {
     const est = getShippingEstimate(state);
     elModalPanel.innerHTML = `
@@ -570,8 +749,8 @@ function renderModal() {
       </div>
       <div class="morning-card">
         <div>• 体力立刻回满至 <strong>100/100</strong></div>
-        <div>• 已浇水作物成长大幅推进（<strong>+55%</strong>）</div>
-        <div>• 自动洒水器清晨为您自动浇水</div>
+        <div>• 已浇水作物成长大幅推进（<strong>+55%</strong>），雨天全自动浇湿</div>
+        <div>• 果酱木桶隔夜立刻酿好，刷新订单/贝壳/鸡蛋</div>
         <div>• 出货箱待结算：<strong>${est.count} 件</strong>（预计 <strong>+${est.total}G</strong>，含 10% 晨间加成）</div>
       </div>
       <div class="pet-actions">
@@ -587,15 +766,22 @@ function renderModal() {
 
   if (modalMode === 'morning' && lastMorningReport) {
     const r = lastMorningReport;
+    const seasonText = r.season ? `${r.season.icon} ${r.season.name}·第${r.seasonDay}天` : `第 ${r.day} 天`;
+    const weatherText = r.weather === 'rain' ? `🌧️ 下雨天（已自动浇湿 ${r.rainWatered} 格！）` : '☀️ 晴朗微风';
     elModalPanel.innerHTML = `
       <div class="modal-head">
-        <h3>☀️ 早安！第 ${r.day} 天</h3>
+        <h3>早安！${seasonText}</h3>
         <button type="button" class="close-btn" id="m-close">✕</button>
       </div>
       <div class="morning-card">
+        <div>🌤️ 今日天气：<strong>${weatherText}</strong></div>
         <div>⚡ 体力已回满：<strong>100 / 100</strong></div>
         <div>🌱 夜间推进作物：<strong>${r.grownCount}</strong> 株（新成熟 <strong>${r.matureCount}</strong> 株）</div>
         <div>💧 洒水器自动浇水：<strong>${r.sprinklerWatered}</strong> 格</div>
+        ${r.readyBarrels > 0 ? `<div>🍯 果酱木桶已酿好：<strong>${r.readyBarrels}</strong> 桶</div>` : ''}
+        ${r.newEggs > 0 ? `<div>🥚 鸡舍新产土鸡蛋：<strong>${r.newEggs}</strong> 枚</div>` : ''}
+        ${r.newBeachItems > 0 ? `<div>🐚 沙滩冲上贝壳/海星：<strong>${r.newBeachItems}</strong> 个</div>` : ''}
+        ${r.petGiftAvailable ? `<div>🎁 <strong>毛孩子给你准备了晨间礼物！</strong>去「📋 订单」领取</div>` : ''}
         <div>💰 出货箱结算：<strong>${r.shippedCount}</strong> 件 → <strong>+${r.totalCoins}G</strong>（含加成 +${r.bonusCoins}G）</div>
       </div>
       <button type="button" class="btn green" id="m-wake-ok">精神满满开始新一天！</button>
@@ -605,23 +791,25 @@ function renderModal() {
     return;
   }
 
-  // Bag / Shipping / Settings modal
+  // Bag / Collection / Shipping / Settings modal
   const est = getShippingEstimate(state);
   const bagEntries = Object.entries(state.harvestBag);
   const bagHtml =
     bagEntries.length === 0
-      ? '<div style="font-size:12px;color:#6e4526;padding:6px 0">背包里还没有收获的作物，快去地里摘菜吧！</div>'
+      ? '<div style="font-size:12px;color:#6e4526;padding:6px 0">背包里还是空的，快去种菜、钓鱼或捡贝壳吧！</div>'
       : `<div class="bag-list">${bagEntries
           .map(([key, qty]) => {
             const { cropId, quality } = parseBagKey(key);
-            const c = CROPS[cropId];
+            const c = getItemInfo(cropId);
+            if (!c) return '';
             const q = QUALITY_INFO[quality];
-            const price = getCropSellPrice(cropId, quality);
+            const price = getItemSellPrice(cropId, quality);
+            const staminaGain = CROPS[cropId] ? q.staminaGain : Math.round(c.staminaGain * q.mult);
             return `<div class="bag-item">
               <img src="${getImageUrl(c.sprite)}" class="pixel-img" alt="${c.name}" />
               <div class="bag-item-info">
                 <strong>${c.name} <span style="color:${quality === 'gold' ? '#b88200' : '#6e4526'}">[${q.label}]</span> ×${qty}</strong>
-                <span>售价 ${price}G · 吃掉 +${q.staminaGain}⚡</span>
+                <span>售价 ${price}G · 吃掉 +${staminaGain}⚡</span>
               </div>
               <div class="bag-item-actions">
                 <button type="button" class="bag-mini-btn eat" data-eat="${key}">吃</button>
@@ -632,10 +820,21 @@ function renderModal() {
           })
           .join('')}</div>`;
 
+  const coll = state.collection || {};
+  const foundCount = COLLECTION_ITEMS.filter((id) => (coll[id] || 0) > 0).length;
+  const collHtml = COLLECTION_ITEMS.map((id) => {
+    const info = getItemInfo(id);
+    const unlocked = (coll[id] || 0) > 0;
+    if (!unlocked) return `<div class="coll-slot locked" title="尚未收集">?</div>`;
+    return `<div class="coll-slot" title="${info?.name || id}（已收集 ${coll[id]}）">
+      <img src="${getImageUrl(info?.sprite || 'ui_basket')}" class="pixel-img" alt="${info?.name || id}" />
+    </div>`;
+  }).join('');
+
   const code = encodeSave(state);
   elModalPanel.innerHTML = `
     <div class="modal-head">
-      <h3>🎒 背包与存档设置</h3>
+      <h3>🎒 背包与收集图鉴</h3>
       <button type="button" class="close-btn" id="m-close">✕</button>
     </div>
 
@@ -645,6 +844,11 @@ function renderModal() {
     </div>
 
     ${bagHtml}
+
+    <details class="collection-box" open>
+      <summary>📖 收集图鉴（${foundCount} / ${COLLECTION_ITEMS.length}）</summary>
+      <div class="collection-grid">${collHtml}</div>
+    </details>
 
     <div class="save-label" style="font-size:12px;font-weight:800">光线模式</div>
     <div class="seg-group">
@@ -780,6 +984,7 @@ function renderModal() {
 
 function closeModal() {
   modalMode = null;
+  fishingGame = null;
   resetArmed = false;
   renderModal();
   if (activeTab === 'bag') setTab('farm');
@@ -956,6 +1161,81 @@ function executePendingAction(act) {
       modalMode = 'bag';
       renderModal();
     }
+    return;
+  }
+  if (act.type === 'orders') {
+    modalMode = 'orders';
+    renderModal();
+    return;
+  }
+  if (act.type === 'pickup_beach') {
+    const r = pickupBeachItem(state, act.x, act.y, now);
+    if (r.ok) {
+      audio.play('harvest');
+      renderer.spawnParticle(r.item.color, wx, wy, 6, 'dot');
+      renderer.spawnFloatingText(`+${r.item.name}`, wx, wy - 8, '#fff2b2');
+      showToast(`捡到【${r.item.name}】，已放入背包！`);
+      persist();
+      updateHud();
+    }
+    return;
+  }
+  if (act.type === 'pickup_egg') {
+    const r = pickupCoopEgg(state, act.x, act.y, now);
+    if (r.ok) {
+      audio.play('harvest');
+      renderer.spawnParticle('#fff2c4', wx, wy, 6, 'dot');
+      renderer.spawnFloatingText('+土鸡蛋', wx, wy - 8, '#fff2c4');
+      showToast('收到 1 枚新鲜土鸡蛋 🥚！');
+      persist();
+      updateHud();
+    }
+    return;
+  }
+  if (act.type === 'barrel') {
+    const r = interactBarrel(state, act.uid, now);
+    if (r.ok && r.action === 'collect') {
+      audio.play('harvest');
+      renderer.spawnParticle('#ffd24d', wx, wy, 9, 'dot');
+      renderer.spawnFloatingText(`+${r.item.name}×${r.count}`, wx, wy - 10, '#ffd24d');
+      showToast(`收获【${r.item.name}】×${r.count}（约 ${r.value}G）！`);
+      persist();
+      updateHud();
+    } else if (r.ok && r.action === 'start') {
+      audio.play('place');
+      renderer.spawnParticle('#e8b76e', wx, wy, 5, 'dot');
+      showToast(`已投入${r.crop.name}酿制果酱（25秒或隔夜完成）`);
+      persist();
+    } else if (r.reason === 'brewing') {
+      showToast(`正在酿制【${r.job.outName}】，还剩 ${r.remainingSec} 秒`);
+    } else if (r.reason === 'no_crop') {
+      audio.play('error');
+      showToast('背包里需要有收获的作物才能酿果酱哦', 'warn');
+    }
+    return;
+  }
+  if (act.type === 'fish') {
+    const cast = startFishingCast(state, now);
+    if (!cast.ok) {
+      audio.play('error');
+      showToast('体力不足！进屋睡觉或吃点东西再来钓鱼吧', 'warn');
+      return;
+    }
+    audio.play('water');
+    updateHud();
+    persist();
+    fishingGame = {
+      fish: cast.fish,
+      barY: 118,
+      barVel: 0,
+      fishY: 96,
+      fishTarget: 40 + Math.random() * 130,
+      fishTimer: 0.7,
+      progress: 0.35,
+      holding: false,
+    };
+    modalMode = 'fishing';
+    renderModal();
     return;
   }
   if (act.type === 'pet') {
@@ -1190,6 +1470,36 @@ function handleCanvasTap(ev) {
       if (imm) executePendingAction(imm);
       return;
     }
+    if (hit.x === SIGNPOST_TILE.x && hit.y === SIGNPOST_TILE.y) {
+      const imm = setPlayerDestination(player, state, SIGNPOST_TILE.x, SIGNPOST_TILE.y, { type: 'orders', x: SIGNPOST_TILE.x, y: SIGNPOST_TILE.y }, true);
+      if (imm) executePendingAction(imm);
+      return;
+    }
+    // Pickup beach forage item (seashells / starfish)
+    if ((state.beachItems || []).some((it) => it.x === hit.x && it.y === hit.y)) {
+      const imm = setPlayerDestination(player, state, hit.x, hit.y, { type: 'pickup_beach', x: hit.x, y: hit.y }, true);
+      if (imm) executePendingAction(imm);
+      return;
+    }
+    // Pickup daily chicken coop egg
+    if (state.hasCoop && (state.coopEggs || []).some((e) => e.x === hit.x && e.y === hit.y)) {
+      const imm = setPlayerDestination(player, state, hit.x, hit.y, { type: 'pickup_egg', x: hit.x, y: hit.y }, true);
+      if (imm) executePendingAction(imm);
+      return;
+    }
+    // Preserves jar / jam barrel interaction
+    const furn = getFurnitureAt(state, 'outdoor', hit.x, hit.y);
+    if (furn && FURNITURE[furn.itemId]?.isBarrel) {
+      const imm = setPlayerDestination(player, state, furn.x, furn.y, { type: 'barrel', uid: furn.uid, x: furn.x, y: furn.y }, true);
+      if (imm) executePendingAction(imm);
+      return;
+    }
+    // Pier or sea fishing trigger
+    if (isPierTile(hit.x, hit.y) || isWaterTile(hit.x, hit.y)) {
+      const imm = setPlayerDestination(player, state, FISH_SPOT_TILE.x, FISH_SPOT_TILE.y, { type: 'fish', x: FISH_SPOT_TILE.x, y: FISH_SPOT_TILE.y }, true);
+      if (imm) executePendingAction(imm);
+      return;
+    }
     const soil = getSoilAt(state, hit.x, hit.y);
     const weed = getWeedAt(state, hit.x, hit.y);
     if (soil || weed || (isFarmableMeadowTile(hit.x, hit.y) && (state.selectedTool === 'hoe' || state.selectedTool === 'smart'))) {
@@ -1238,6 +1548,15 @@ elBtnScene.addEventListener('click', () => {
   audio.unlock();
   runSceneTransition(state.scene === 'outdoor' ? 'indoor' : 'outdoor');
 });
+
+if (elBtnOrders) {
+  elBtnOrders.addEventListener('click', () => {
+    audio.unlock();
+    audio.play('click');
+    modalMode = 'orders';
+    renderModal();
+  });
+}
 
 elBtnSound.addEventListener('click', () => {
   state.soundEnabled = !state.soundEnabled;
@@ -1306,12 +1625,75 @@ document.addEventListener('visibilitychange', () => {
 let lastRaf = performance.now();
 let tickTimer = 0;
 
+function stepFishingGame(dt) {
+  if (!fishingGame || modalMode !== 'fishing') return;
+  const g = fishingGame;
+  const trackH = 220;
+  const barH = 62;
+  const fishH = 30;
+  const maxBarY = trackH - barH;
+  const maxFishY = trackH - fishH;
+
+  // One-thumb physics: hold rises smoothly, release falls gently
+  g.barVel += (g.holding ? -460 : 390) * dt;
+  g.barVel *= 0.9;
+  g.barY += g.barVel * dt;
+  if (g.barY < 0) {
+    g.barY = 0;
+    g.barVel = 0;
+  } else if (g.barY > maxBarY) {
+    g.barY = maxBarY;
+    g.barVel = -g.barVel * 0.25;
+  }
+
+  // Fish dart AI scaled by species speed
+  g.fishTimer -= dt;
+  if (g.fishTimer <= 0) {
+    g.fishTimer = 0.55 + Math.random() * (0.95 / Math.max(0.7, g.fish.speed));
+    g.fishTarget = Math.random() * maxFishY;
+  }
+  const dy = g.fishTarget - g.fishY;
+  g.fishY += Math.sign(dy) * Math.min(Math.abs(dy), 85 * g.fish.speed * dt);
+  g.fishY = Math.max(0, Math.min(maxFishY, g.fishY));
+
+  const overlap = g.fishY + fishH * 0.8 >= g.barY && g.fishY + fishH * 0.2 <= g.barY + barH;
+  g.progress += (overlap ? 0.34 : -0.18) * dt;
+  g.progress = Math.max(0, Math.min(1, g.progress));
+
+  const elBar = document.getElementById('fish-bar');
+  const elFish = document.getElementById('fish-icon');
+  const elProg = document.getElementById('fish-prog');
+  if (elBar) elBar.style.top = `${g.barY}px`;
+  if (elFish) elFish.style.top = `${g.fishY}px`;
+  if (elProg) elProg.style.height = `${Math.round(g.progress * 100)}%`;
+
+  if (g.progress >= 1) {
+    const caught = g.fish;
+    fishingGame = null;
+    modalMode = null;
+    renderModal();
+    const res = completeFishingCatch(state, caught.id, Math.random() < 0.25 ? 'gold' : 'normal', Date.now());
+    audio.play('harvest');
+    showToast(`🎣 钓到了【${res.fish.name}】（价值 ${res.price}G）！`);
+    persist();
+    updateHud();
+  } else if (g.progress <= 0) {
+    fishingGame = null;
+    modalMode = null;
+    renderModal();
+    audio.play('error');
+    showToast('鱼儿溜走了…再抛一次竿试试！', 'warn');
+  }
+}
+
 function loop(rafNow) {
   const dt = Math.min(0.08, (rafNow - lastRaf) / 1000);
   lastRaf = rafNow;
   const timeSec = rafNow / 1000;
 
-  if (!sceneTransitioning && !modalMode) {
+  if (modalMode === 'fishing' && fishingGame) {
+    stepFishingGame(dt);
+  } else if (!sceneTransitioning && !modalMode) {
     const arrivedAction = updatePlayerRuntime(player, state, dt, state.joystickEnabled ? joyVec : null);
     if (arrivedAction) executePendingAction(arrivedAction);
   }

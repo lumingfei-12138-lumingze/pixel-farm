@@ -11,6 +11,25 @@ export const OUTDOOR_DOORSTEP = { x: 7, y: 5 };
 
 export const WELL_TILE = { x: 4, y: 5 };
 export const SHIPPING_BIN_TILE = { x: 10, y: 5 };
+export const SIGNPOST_TILE = { x: 11, y: 5 };
+
+export const COOP_TILE = { x: 2, y: 4 };
+export const COOP_EGG_TILES = [
+  { x: 2, y: 5 },
+  { x: 3, y: 5 },
+];
+
+export const PIER_TILES = [
+  { x: 14, y: 11 },
+  { x: 15, y: 11 },
+];
+export const FISH_SPOT_TILE = { x: 15, y: 11 };
+export const BOAT_TILE = { x: 16, y: 6 };
+export const BEACH_SPAWN_ROWS = [6, 7, 8, 9, 10, 12, 13, 14, 15, 16];
+
+export function isPierTile(x, y) {
+  return PIER_TILES.some((t) => t.x === x && t.y === y);
+}
 
 export const INDOOR_EXIT_TILE = { x: 5, y: 8 };
 export const INDOOR_SPAWN_TILE = { x: 5, y: 7 };
@@ -86,14 +105,16 @@ export function isDoorTrigger(x, y) {
 export function isOutdoorFixedSolid(x, y) {
   if (x < 0 || x >= OUTDOOR_COLS || y < 0 || y >= OUTDOOR_ROWS) return true;
   if (isOutdoorBorder(x, y)) return true;
-  if (isWaterTile(x, y)) return true;
+  if (isWaterTile(x, y) && !isPierTile(x, y)) return true;
   // Upper cliff/forest margin above yard (y <= 1) except cottage front
   if (y === 0) return true;
   // Cottage footprint
   if (isInsideRect(COTTAGE_RECT, x, y)) return true;
-  // Well & shipping bin
+  // Well, shipping bin, signpost & coop spot
   if (x === WELL_TILE.x && y === WELL_TILE.y) return true;
   if (x === SHIPPING_BIN_TILE.x && y === SHIPPING_BIN_TILE.y) return true;
+  if (x === SIGNPOST_TILE.x && y === SIGNPOST_TILE.y) return true;
+  if (x === COOP_TILE.x && y === COOP_TILE.y) return true;
   // Tree trunks
   if (OUTDOOR_TREES.some((t) => t.x === x && t.y === y)) return true;
   // Static props

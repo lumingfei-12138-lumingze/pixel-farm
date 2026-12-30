@@ -1,5 +1,14 @@
 import {
   CROPS,
+  SEASONS,
+  DAYS_PER_SEASON,
+  RAIN_CHANCE,
+  FISH_SPECIES,
+  FISH_ORDER,
+  FORAGE_ITEMS,
+  FORAGE_ORDER,
+  ARTISAN_ITEMS,
+  getItemInfo,
   QUALITY_INFO,
   FURNITURE,
   WALLPAPERS,
@@ -28,6 +37,10 @@ import {
   HUNGER_DECAY_PER_MINUTE,
   HUNGER_FLOOR,
   MAX_PETS,
+  COOP_COST,
+  FISH_STAMINA,
+  BARREL_BREW_SECONDS,
+  BEACH_MAX_ITEMS,
   SAVE_VERSION,
 } from './config.js';
 import {
@@ -38,6 +51,9 @@ import {
   INDOOR_EXIT_TILE,
   WELL_TILE,
   SHIPPING_BIN_TILE,
+  SIGNPOST_TILE,
+  COOP_EGG_TILES,
+  BEACH_SPAWN_ROWS,
   isOutdoorFixedSolid,
   isFarmableMeadowTile,
   isIndoorWallOrBorder,
@@ -57,11 +73,104 @@ export function parseBagKey(key) {
   return { cropId, quality: QUALITY_INFO[quality] ? quality : 'normal' };
 }
 
-export function getCropSellPrice(cropId, quality = 'normal') {
-  const crop = CROPS[cropId];
+export function getItemSellPrice(itemId, quality = 'normal') {
+  const info = getItemInfo(itemId);
   const q = QUALITY_INFO[quality] || QUALITY_INFO.normal;
-  if (!crop) return 0;
-  return Math.round(crop.sellPrice * q.mult);
+  if (!info) return 0;
+  return Math.round(info.sellPrice * q.mult);
+}
+
+export function getCropSellPrice(cropId, quality = 'normal') {
+  return getItemSellPrice(cropId, quality);
+}
+
+export function getSeason(day = 1) {
+  const idx = Math.floor((Math.max(1, day) - 1) / DAYS_PER_SEASON) % SEASONS.length;
+  return SEASONS[idx];
+}
+
+export function getSeasonDay(day = 1) {
+  return ((Math.max(1, day) - 1) % DAYS_PER_SEASON) + 1;
+}
+
+export function recordCollection(state, itemId) {
+  if (!getItemInfo(itemId)) return;
+  if (!state.collection || typeof state.collection !== 'object') state.collection = {};
+  state.collection[itemId] = (state.collection[itemId] || 0) + 1;
+}
+
+export function getBagTotalForItem(state, itemId) {
+  let total = 0;
+  for (const [k, qty] of Object.entries(state.harvestBag || {})) {
+    const parsed = parseBagKey(k);
+    if (parsed.cropId === itemId) total += qty;
+  }
+  return total;
+}
+
+function consumeItemFromBag(state, itemId, qty) {
+  let remaining = qty;
+  for (const quality of ['normal', 'silver', 'gold']) {
+    if (remaining <= 0) break;
+    const k = bagKey(itemId, quality);
+    const have = state.harvestBag[k] || 0;
+    if (have <= 0) continue;
+    const take = Math.min(have, remaining);
+    const left = have - take;
+    if (left <= 0) delete state.harvestBag[k];
+    else state.harvestBag[k] = left;
+    remaining -= take;
+  }
+  return remaining === 0;
+}
+
+const ORDER_VILLAGERS = ['阿梅', '林爷爷', '小豆', '老周'];
+
+export function generateDailyOrders(day = 1, rng = Math.random) {
+  const pool =
+    day <= 2
+      ? ['carrot', 'seashell', 'sardine', 'cabbage', 'starfish']
+      : ['carrot', 'cabbage', 'tulip', 'strawberry', 'seashell', 'starfish', 'sardine', 'sea_bass', 'clownfish'];
+  const picked = [];
+  const used = new Set();
+  let guard = 0;
+  while (picked.length < 2 && guard < 20) {
+    guard++;
+    const itemId = pool[Math.floor(rng() * pool.length)];
+    if (used.has(itemId)) continue;
+    used.add(itemId);
+    const info = getItemInfo(itemId);
+    if (!info) continue;
+    const qty = info.sellPrice >= 45 ? 1 : rng() < 0.4 ? 2 : 1;
+    const rewardCoins = Math.round(info.sellPrice * qty * 1.8) + 15;
+    const villager = ORDER_VILLAGERS[(day + picked.length) % ORDER_VILLAGERS.length];
+    picked.push({
+      id: `ord_${day}_${picked.length + 1}`,
+      villager,
+      itemId,
+      qty,
+      rewardCoins,
+      rewardStamina: 15,
+      done: false,
+    });
+  }
+  return picked;
+}
+
+export function spawnBeachItems(state, rng = Math.random) {
+  if (!Array.isArray(state.beachItems)) state.beachItems = [];
+  let added = 0;
+  const maxAdd = Math.min(2, BEACH_MAX_ITEMS - state.beachItems.length);
+  if (maxAdd <= 0) return 0;
+  const freeRows = BEACH_SPAWN_ROWS.filter((row) => !state.beachItems.some((it) => it.y === row));
+  for (let i = 0; i < maxAdd && freeRows.length > 0; i++) {
+    const rIdx = Math.floor(rng() * freeRows.length);
+    const y = freeRows.splice(rIdx, 1)[0];
+    const itemId = rng() < 0.6 ? 'seashell' : 'starfish';
+    state.beachItems.push({ x: 14, y, itemId });
+    added++;
+  }
+  return added;
 }
 
 export function createInitialState(now = Date.now()) {
@@ -86,6 +195,7 @@ export function createInitialState(now = Date.now()) {
   return {
     version: SAVE_VERSION,
     day: 1,
+    weather: 'sunny', // 'sunny' | 'rain'
     coins: INITIAL_COINS,
     stamina: MAX_STAMINA,
     maxStamina: MAX_STAMINA,
@@ -98,9 +208,23 @@ export function createInitialState(now = Date.now()) {
     weeds,
     harvestBag: {}, // { 'carrot:normal': count }
     shippingBin: {}, // { 'carrot:gold': count }
+    hasCoop: false,
+    coopEggs: [], // [{ x, y }]
+    beachItems: [
+      { x: 14, y: 8, itemId: 'seashell' },
+      { x: 14, y: 14, itemId: 'starfish' },
+    ],
+    dailyOrders: [
+      { id: 'ord_1_1', villager: '阿梅', itemId: 'carrot', qty: 1, rewardCoins: 58, rewardStamina: 15, done: false },
+      { id: 'ord_1_2', villager: '老周', itemId: 'seashell', qty: 1, rewardCoins: 47, rewardStamina: 15, done: false },
+    ],
+    barrelJobs: {}, // { [uid]: { itemId, quality, count, outName, value, startedAt, readyAt } }
+    collection: {}, // { [itemId]: totalCollected }
+    petGiftDay: 0,
     furniture: {
       outdoor: [
         { uid: 'f_1', itemId: 'garden_bench', x: 5, y: 7 },
+        { uid: 'f_5', itemId: 'preserves_jar', x: 3, y: 7 },
       ],
       indoor: [
         { uid: 'f_2', itemId: 'bed_single_red', x: 1, y: 2 },
@@ -112,7 +236,7 @@ export function createInitialState(now = Date.now()) {
       flower_pot: 1,
       pet_bed: 1,
     },
-    nextFurnitureUid: 5,
+    nextFurnitureUid: 6,
     indoorStyle: {
       wallpaper: 'cream_wood',
       flooring: 'honey_plank',
@@ -133,7 +257,7 @@ export function createInitialState(now = Date.now()) {
     ],
     unlockedOutfits: ['none', 'bow'],
     activePetId: 'pet_1',
-    selectedTool: 'smart', // 'smart' | 'hoe' | 'water' | 'seed' | 'fertilizer' | 'sprinkler'
+    selectedTool: 'smart', // 'smart' | 'hoe' | 'water' | 'seed' | 'fertilizer'
     selectedCropId: 'carrot',
     selectedFurnitureId: 'pet_bed',
     dayMode: 'day', // 'day' | 'sunset' | 'auto'
@@ -141,6 +265,8 @@ export function createInitialState(now = Date.now()) {
     joystickEnabled: false,
     stats: {
       harvested: 0,
+      fishCaught: 0,
+      ordersDone: 0,
       earnedTotal: 0,
       daysSlept: 0,
       timesPetted: 0,
@@ -209,10 +335,12 @@ export function isDecoratableTile(state, scene, x, y, itemId = null) {
 
   if (scene === 'outdoor') {
     if (isOutdoorFixedSolid(x, y)) return false;
-    // Keep front doorstep & well/bin access clear
+    // Keep front doorstep & well/bin/signpost access clear
     if ((x === OUTDOOR_DOORSTEP.x || x === OUTDOOR_DOORSTEP.x + 1) && y === OUTDOOR_DOORSTEP.y) return false;
     if (x === WELL_TILE.x && y === WELL_TILE.y + 1) return false;
     if (x === SHIPPING_BIN_TILE.x && y === SHIPPING_BIN_TILE.y + 1) return false;
+    if (x === SIGNPOST_TILE.x && y === SIGNPOST_TILE.y + 1) return false;
+    if (x >= 14) return false;
     // Sprinkler can be placed on tilled OR meadow tile; normal furniture cannot block planted crops
     const soil = getSoilAt(state, x, y);
     if (soil && !(def && def.isSprinkler && !soil.cropId)) return false;
@@ -396,6 +524,7 @@ export function harvestCrop(state, x, y, now = Date.now(), rng = Math.random) {
   const quality = rollCropQuality(crop, soil.fertilized, rng);
   const k = bagKey(crop.id, quality);
   state.harvestBag[k] = (state.harvestBag[k] || 0) + 1;
+  recordCollection(state, crop.id);
   state.stats.harvested += 1;
 
   if (crop.regrowSeconds > 0) {
@@ -416,13 +545,15 @@ export function eatHarvestedCrop(state, key, now = Date.now()) {
   const count = state.harvestBag[key] || 0;
   if (count <= 0) return { ok: false, reason: 'empty' };
   const { cropId, quality } = parseBagKey(key);
-  if (!CROPS[cropId]) return { ok: false, reason: 'invalid' };
-  const gain = QUALITY_INFO[quality]?.staminaGain || 18;
+  const info = getItemInfo(cropId);
+  if (!info) return { ok: false, reason: 'invalid' };
+  const qMult = QUALITY_INFO[quality]?.mult || 1;
+  const gain = CROPS[cropId] ? (QUALITY_INFO[quality]?.staminaGain || 18) : Math.round(info.staminaGain * qMult);
   state.harvestBag[key] = count - 1;
   if (state.harvestBag[key] <= 0) delete state.harvestBag[key];
   state.stamina = Math.min(state.maxStamina, state.stamina + gain);
   state.savedAt = now;
-  return { ok: true, crop: CROPS[cropId], quality, gain, stamina: state.stamina };
+  return { ok: true, crop: info, quality, gain, stamina: state.stamina };
 }
 
 export function shipHarvestedCrop(state, key, qty = 1, now = Date.now()) {
@@ -454,14 +585,14 @@ export function sellHarvestedCropNow(state, key, qty = 1, now = Date.now()) {
   const amount = Math.min(count, Math.max(1, Math.floor(qty)));
   if (amount <= 0) return { ok: false, reason: 'empty' };
   const { cropId, quality } = parseBagKey(key);
-  const unitPrice = getCropSellPrice(cropId, quality);
+  const unitPrice = getItemSellPrice(cropId, quality);
   const earned = unitPrice * amount;
   state.harvestBag[key] = count - amount;
   if (state.harvestBag[key] <= 0) delete state.harvestBag[key];
   state.coins += earned;
   state.stats.earnedTotal += earned;
   state.savedAt = now;
-  return { ok: true, earned, amount, crop: CROPS[cropId], quality };
+  return { ok: true, earned, amount, crop: getItemInfo(cropId), quality };
 }
 
 export function getShippingEstimate(state) {
@@ -470,13 +601,189 @@ export function getShippingEstimate(state) {
   for (const [key, qty] of Object.entries(state.shippingBin)) {
     const { cropId, quality } = parseBagKey(key);
     count += qty;
-    baseCoins += getCropSellPrice(cropId, quality) * qty;
+    baseCoins += getItemSellPrice(cropId, quality) * qty;
   }
   const bonusCoins = Math.round(baseCoins * SHIPPING_BONUS_RATE);
   return { count, baseCoins, bonusCoins, total: baseCoins + bonusCoins };
 }
 
-export function sleepUntilMorning(state, now = Date.now()) {
+export function pickupBeachItem(state, x, y, now = Date.now()) {
+  if (!Array.isArray(state.beachItems)) return { ok: false, reason: 'empty' };
+  const idx = state.beachItems.findIndex((it) => it.x === x && it.y === y);
+  if (idx === -1) return { ok: false, reason: 'empty' };
+  const [picked] = state.beachItems.splice(idx, 1);
+  const info = FORAGE_ITEMS[picked.itemId] || getItemInfo(picked.itemId);
+  if (!info) return { ok: false, reason: 'invalid' };
+  const k = bagKey(picked.itemId, 'normal');
+  state.harvestBag[k] = (state.harvestBag[k] || 0) + 1;
+  recordCollection(state, picked.itemId);
+  state.savedAt = now;
+  return { ok: true, item: info };
+}
+
+export function canFulfillOrder(state, order) {
+  if (!order || order.done) return false;
+  return getBagTotalForItem(state, order.itemId) >= order.qty;
+}
+
+export function completeDailyOrder(state, orderId, now = Date.now()) {
+  const order = (state.dailyOrders || []).find((o) => o.id === orderId);
+  if (!order) return { ok: false, reason: 'not_found' };
+  if (order.done) return { ok: false, reason: 'already_done' };
+  if (getBagTotalForItem(state, order.itemId) < order.qty) return { ok: false, reason: 'insufficient' };
+  consumeItemFromBag(state, order.itemId, order.qty);
+  order.done = true;
+  state.coins += order.rewardCoins;
+  state.stamina = Math.min(state.maxStamina, state.stamina + (order.rewardStamina || 0));
+  state.stats.ordersDone = (state.stats.ordersDone || 0) + 1;
+  state.stats.earnedTotal += order.rewardCoins;
+  state.savedAt = now;
+  return { ok: true, order, item: getItemInfo(order.itemId) };
+}
+
+export function pickRandomFish(rng = Math.random) {
+  const totalW = FISH_ORDER.reduce((sum, id) => sum + (FISH_SPECIES[id]?.weight || 10), 0);
+  let r = rng() * totalW;
+  for (const id of FISH_ORDER) {
+    r -= FISH_SPECIES[id]?.weight || 10;
+    if (r <= 0) return FISH_SPECIES[id];
+  }
+  return FISH_SPECIES.sardine;
+}
+
+export function startFishingCast(state, now = Date.now(), rng = Math.random) {
+  if (state.scene !== 'outdoor') return { ok: false, reason: 'wrong_scene' };
+  if (state.stamina < FISH_STAMINA) return { ok: false, reason: 'no_stamina' };
+  state.stamina = Math.max(0, state.stamina - FISH_STAMINA);
+  state.savedAt = now;
+  return { ok: true, fish: pickRandomFish(rng), spentStamina: FISH_STAMINA };
+}
+
+export function completeFishingCatch(state, fishId, quality = 'normal', now = Date.now()) {
+  const fish = FISH_SPECIES[fishId];
+  if (!fish) return { ok: false, reason: 'invalid_fish' };
+  const validQ = QUALITY_INFO[quality] ? quality : 'normal';
+  const k = bagKey(fish.id, validQ);
+  state.harvestBag[k] = (state.harvestBag[k] || 0) + 1;
+  recordCollection(state, fish.id);
+  state.stats.fishCaught = (state.stats.fishCaught || 0) + 1;
+  state.savedAt = now;
+  return { ok: true, fish, quality: validQ, price: getItemSellPrice(fish.id, validQ) };
+}
+
+export function isBarrelReady(job, now = Date.now()) {
+  return Boolean(job && now >= job.readyAt);
+}
+
+export function interactBarrel(state, uid, now = Date.now()) {
+  if (!state.barrelJobs || typeof state.barrelJobs !== 'object') state.barrelJobs = {};
+  const job = state.barrelJobs[uid];
+  if (job) {
+    if (now >= job.readyAt) {
+      delete state.barrelJobs[uid];
+      const count = Math.max(1, job.count || 1);
+      const q = QUALITY_INFO[job.quality] ? job.quality : 'normal';
+      const k = bagKey('jam', q);
+      state.harvestBag[k] = (state.harvestBag[k] || 0) + count;
+      recordCollection(state, 'jam');
+      state.savedAt = now;
+      return {
+        ok: true,
+        action: 'collect',
+        item: ARTISAN_ITEMS.jam,
+        quality: q,
+        count,
+        value: getItemSellPrice('jam', q) * count,
+      };
+    }
+    return {
+      ok: false,
+      reason: 'brewing',
+      remainingSec: Math.max(1, Math.ceil((job.readyAt - now) / 1000)),
+      job,
+    };
+  }
+
+  // Pick first available crop in harvestBag to brew
+  let pickKey = null;
+  for (const [k, qty] of Object.entries(state.harvestBag)) {
+    if (qty <= 0) continue;
+    const { cropId } = parseBagKey(k);
+    if (CROPS[cropId]) {
+      pickKey = k;
+      break;
+    }
+  }
+  if (!pickKey) return { ok: false, reason: 'no_crop' };
+
+  const { cropId, quality } = parseBagKey(pickKey);
+  const crop = CROPS[cropId];
+  const baseValue = getItemSellPrice(cropId, quality);
+  const targetValue = Math.round(baseValue * 2.5);
+  const jarPrice = getItemSellPrice('jam', quality);
+  const count = Math.max(1, Math.round(targetValue / Math.max(1, jarPrice)));
+
+  state.harvestBag[pickKey] -= 1;
+  if (state.harvestBag[pickKey] <= 0) delete state.harvestBag[pickKey];
+
+  const newJob = {
+    itemId: cropId,
+    quality,
+    count,
+    outName: `${crop.name}果酱`,
+    value: jarPrice * count,
+    startedAt: now,
+    readyAt: now + BARREL_BREW_SECONDS * 1000,
+  };
+  state.barrelJobs[uid] = newJob;
+  state.savedAt = now;
+  return { ok: true, action: 'start', job: newJob, crop };
+}
+
+export function buyChickenCoop(state, now = Date.now()) {
+  if (state.hasCoop) return { ok: false, reason: 'already_owned' };
+  if (state.coins < COOP_COST) return { ok: false, reason: 'no_coins', cost: COOP_COST };
+  state.coins -= COOP_COST;
+  state.hasCoop = true;
+  state.coopEggs = [{ x: COOP_EGG_TILES[0].x, y: COOP_EGG_TILES[0].y }];
+  state.savedAt = now;
+  return { ok: true, spent: COOP_COST, eggs: state.coopEggs.length };
+}
+
+export function pickupCoopEgg(state, x, y, now = Date.now()) {
+  if (!Array.isArray(state.coopEggs)) return { ok: false, reason: 'empty' };
+  const idx = state.coopEggs.findIndex((e) => e.x === x && e.y === y);
+  if (idx === -1) return { ok: false, reason: 'empty' };
+  state.coopEggs.splice(idx, 1);
+  const k = bagKey('egg', 'normal');
+  state.harvestBag[k] = (state.harvestBag[k] || 0) + 1;
+  recordCollection(state, 'egg');
+  state.savedAt = now;
+  return { ok: true, item: ARTISAN_ITEMS.egg };
+}
+
+export function claimPetMorningGift(state, now = Date.now(), rng = Math.random) {
+  if (state.petGiftDay === state.day) return { ok: false, reason: 'already_claimed' };
+  const loyalPet = (state.pets || []).find((p) => p.affection >= AFFECTION_PER_LEVEL);
+  if (!loyalPet) return { ok: false, reason: 'low_affection' };
+  state.petGiftDay = state.day;
+  const roll = rng();
+  if (roll < 0.45) {
+    const giftItemId = FORAGE_ORDER[Math.floor(rng() * FORAGE_ORDER.length)];
+    const k = bagKey(giftItemId, 'normal');
+    state.harvestBag[k] = (state.harvestBag[k] || 0) + 1;
+    recordCollection(state, giftItemId);
+    state.savedAt = now;
+    return { ok: true, pet: loyalPet, kind: 'item', item: getItemInfo(giftItemId) };
+  }
+  const coins = 25;
+  state.coins += coins;
+  state.stats.earnedTotal += coins;
+  state.savedAt = now;
+  return { ok: true, pet: loyalPet, kind: 'coins', coins };
+}
+
+export function sleepUntilMorning(state, now = Date.now(), rng = Math.random) {
   syncOfflineProgress(state, now);
   state.day += 1;
   state.stamina = state.maxStamina;
@@ -494,8 +801,46 @@ export function sleepUntilMorning(state, now = Date.now()) {
     soil.watered = false;
   }
 
-  // Automatic morning sprinkler pass!
+  // Roll weather: rainy days auto-water EVERY tilled tile!
+  const isRain = rng() < RAIN_CHANCE;
+  state.weather = isRain ? 'rain' : 'sunny';
+  let rainWatered = 0;
+  if (isRain) {
+    for (const soil of Object.values(state.soil)) {
+      if (!soil.watered) {
+        soil.watered = true;
+        rainWatered++;
+      }
+    }
+  }
+
+  // Automatic morning sprinkler pass
   const sprinklerWatered = applySprinklers(state);
+
+  // Overnight finishes all active preserves barrels!
+  let readyBarrels = 0;
+  if (state.barrelJobs && typeof state.barrelJobs === 'object') {
+    for (const job of Object.values(state.barrelJobs)) {
+      job.readyAt = now;
+      readyBarrels++;
+    }
+  }
+
+  // Refresh villager daily orders & beach foraging
+  state.dailyOrders = generateDailyOrders(state.day, rng);
+  const newBeachItems = spawnBeachItems(state, rng);
+
+  // Daily chicken coop eggs (up to 2)
+  let newEggs = 0;
+  if (state.hasCoop) {
+    if (!Array.isArray(state.coopEggs)) state.coopEggs = [];
+    for (const spot of COOP_EGG_TILES) {
+      if (!state.coopEggs.some((e) => e.x === spot.x && e.y === spot.y)) {
+        state.coopEggs.push({ x: spot.x, y: spot.y });
+        newEggs++;
+      }
+    }
+  }
 
   // Settle shipping bin with +10% morning bonus
   const est = getShippingEstimate(state);
@@ -507,8 +852,17 @@ export function sleepUntilMorning(state, now = Date.now()) {
   state.lastTickAt = now;
   state.savedAt = now;
 
+  const season = getSeason(state.day);
+  const petGiftAvailable =
+    state.petGiftDay !== state.day &&
+    (state.pets || []).some((p) => p.affection >= AFFECTION_PER_LEVEL);
+
   return {
     day: state.day,
+    season,
+    seasonDay: getSeasonDay(state.day),
+    weather: state.weather,
+    rainWatered,
     shippedCount: est.count,
     shippedCoins: est.baseCoins,
     bonusCoins: est.bonusCoins,
@@ -516,6 +870,10 @@ export function sleepUntilMorning(state, now = Date.now()) {
     grownCount,
     matureCount,
     sprinklerWatered,
+    readyBarrels,
+    newBeachItems,
+    newEggs,
+    petGiftAvailable,
   };
 }
 
@@ -578,6 +936,9 @@ export function pickupFurniture(state, scene, x, y, now = Date.now()) {
   }
 
   list.splice(idx, 1);
+  if (state.barrelJobs && target.uid && state.barrelJobs[target.uid]) {
+    delete state.barrelJobs[target.uid];
+  }
   state.furnitureInventory[target.itemId] = (state.furnitureInventory[target.itemId] || 0) + 1;
   state.savedAt = now;
   return { ok: true, itemId: target.itemId, item: FURNITURE[target.itemId] };

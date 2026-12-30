@@ -40,6 +40,11 @@ export const IMAGE_MANIFEST = {
   prop_red_rose_bush: './assets/honeybell/props/red-rose-bush.png',
   prop_sprinkler_sheet: './assets/honeybell/sprinkler.png',
   prop_sprinkler: './assets/honeybell/props/watering-can.png',
+  prop_pier: './assets/honeybell/props/pier.png',
+  prop_chicken_coop: './assets/honeybell/props/chicken-coop.png',
+  prop_signpost: './assets/honeybell/props/signpost.png',
+  pip_hen: './assets/honeybell/pip-hen.png',
+  sailboat: './assets/honeybell/sailboat.png',
 
   // Crops & tiny details
   crop_seedling: './assets/honeybell/crops/seedling.png',
@@ -58,6 +63,8 @@ export const IMAGE_MANIFEST = {
   detail_daisy: './assets/honeybell/crops/daisy.png',
   detail_buttercup: './assets/honeybell/crops/buttercup.png',
   detail_pebbles: './assets/honeybell/crops/pebbles.png',
+  detail_seashell: './assets/honeybell/crops/seashell.png',
+  detail_starfish: './assets/honeybell/crops/starfish.png',
 
   // UI icons
   ui_hoe: './assets/honeybell/ui/hoe.png',
@@ -66,6 +73,9 @@ export const IMAGE_MANIFEST = {
   ui_basket: './assets/honeybell/ui/basket.png',
   ui_coin: './assets/honeybell/ui/coin.png',
   ui_sun: './assets/honeybell/ui/sun.png',
+  ui_honey: './assets/honeybell/ui/honey.png',
+  icon_fish: './assets/custom/icon-fish.png',
+  icon_egg: './assets/custom/icon-egg.png',
 
   // Indoor furniture (CC0 JaiGod + custom pet furniture)
   int_bed_single_red: './assets/interior/bed_single_red.png',
@@ -85,6 +95,7 @@ export const IMAGE_MANIFEST = {
   int_wall_window: './assets/interior/wall_window.png',
   int_wall_clock: './assets/interior/wall_clock.png',
   int_painting: './assets/interior/painting_landscape.png',
+  int_barrel_keg: './assets/interior/barrel_keg.png',
   custom_cat_tree: './assets/custom/cat-tree.png',
   custom_pet_bed: './assets/custom/pet-bed.png',
   custom_pet_bowl: './assets/custom/pet-bowl.png',
@@ -104,6 +115,12 @@ export const CORE_ASSET_KEYS = [
   'tree_apple',
   'prop_stone_well',
   'prop_honey_crate',
+  'prop_signpost',
+  'prop_pier',
+  'int_barrel_keg',
+  'detail_seashell',
+  'detail_starfish',
+  'ui_honey',
   'prop_stepping_stones',
   'prop_picket_fence',
   'prop_garden_bench',

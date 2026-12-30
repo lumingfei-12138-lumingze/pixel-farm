@@ -1,5 +1,7 @@
 import {
   CROPS,
+  getItemInfo,
+  COLLECTION_ITEMS,
   QUALITY_INFO,
   FURNITURE,
   WALLPAPERS,
@@ -38,7 +40,7 @@ function sanitizeBagMap(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
   for (const [k, v] of Object.entries(raw)) {
     const { cropId, quality } = parseBagKey(k);
-    if (!CROPS[cropId] || !QUALITY_INFO[quality]) continue;
+    if (!getItemInfo(cropId) || !QUALITY_INFO[quality]) continue;
     const qty = Math.floor(clamp(v, 0, 9999, 0));
     if (qty > 0) out[`${cropId}:${quality}`] = qty;
   }
@@ -150,9 +152,73 @@ export function validateAndSanitizeState(raw, now = Date.now()) {
   if (pets.length === 0) pets.push(...base.pets);
 
   const scene = raw.scene === 'indoor' ? 'indoor' : 'outdoor';
+  const weather = raw.weather === 'rain' ? 'rain' : 'sunny';
+  const hasCoop = Boolean(raw.hasCoop);
+
+  const coopEggs = [];
+  if (hasCoop && Array.isArray(raw.coopEggs)) {
+    for (const e of raw.coopEggs) {
+      if (!e || typeof e !== 'object') continue;
+      coopEggs.push({ x: Math.floor(clamp(e.x, 1, 13, 2)), y: Math.floor(clamp(e.y, 1, 17, 5)) });
+    }
+  }
+
+  const beachItems = Array.isArray(raw.beachItems)
+    ? raw.beachItems
+        .filter((it) => it && typeof it === 'object' && getItemInfo(it.itemId))
+        .slice(0, 6)
+        .map((it) => ({
+          x: 14,
+          y: Math.floor(clamp(it.y, 6, 16, 8)),
+          itemId: it.itemId,
+        }))
+    : base.beachItems;
+
+  const dailyOrders = Array.isArray(raw.dailyOrders) && raw.dailyOrders.length > 0
+    ? raw.dailyOrders
+        .filter((o) => o && typeof o === 'object' && getItemInfo(o.itemId))
+        .slice(0, 3)
+        .map((o, idx) => ({
+          id: typeof o.id === 'string' && o.id ? o.id : `ord_${idx + 1}`,
+          villager: typeof o.villager === 'string' ? o.villager.slice(0, 8) : '阿梅',
+          itemId: o.itemId,
+          qty: Math.max(1, Math.floor(clamp(o.qty, 1, 20, 1))),
+          rewardCoins: Math.max(10, Math.floor(clamp(o.rewardCoins, 10, 9999, 45))),
+          rewardStamina: Math.floor(clamp(o.rewardStamina, 0, 50, 15)),
+          done: Boolean(o.done),
+        }))
+    : base.dailyOrders;
+
+  const barrelJobs = {};
+  if (raw.barrelJobs && typeof raw.barrelJobs === 'object' && !Array.isArray(raw.barrelJobs)) {
+    for (const [uid, job] of Object.entries(raw.barrelJobs)) {
+      if (!job || typeof job !== 'object' || !getItemInfo(job.itemId)) continue;
+      barrelJobs[uid] = {
+        itemId: job.itemId,
+        quality: QUALITY_INFO[job.quality] ? job.quality : 'normal',
+        count: Math.max(1, Math.floor(clamp(job.count, 1, 50, 1))),
+        outName: typeof job.outName === 'string' ? job.outName.slice(0, 16) : '鲜果酱',
+        value: Math.max(10, Math.floor(clamp(job.value, 10, 99999, 60))),
+        startedAt: clamp(job.startedAt, 0, now + 86400000, now),
+        readyAt: clamp(job.readyAt, 0, now + 86400000, now),
+      };
+    }
+  }
+
+  const collection = {};
+  const validCollectionSet = new Set(COLLECTION_ITEMS);
+  if (raw.collection && typeof raw.collection === 'object' && !Array.isArray(raw.collection)) {
+    for (const [id, cnt] of Object.entries(raw.collection)) {
+      if (!validCollectionSet.has(id)) continue;
+      const n = Math.floor(clamp(cnt, 0, 999999, 0));
+      if (n > 0) collection[id] = n;
+    }
+  }
+
   const state = {
     version: SAVE_VERSION,
     day: Math.max(1, Math.floor(clamp(raw.day, 1, 99999, 1))),
+    weather,
     coins: Math.floor(clamp(raw.coins, 0, 99999999, base.coins)),
     stamina: clamp(raw.stamina, 0, maxStamina, maxStamina),
     maxStamina,
@@ -161,13 +227,20 @@ export function validateAndSanitizeState(raw, now = Date.now()) {
     fertilizer: Math.floor(clamp(raw.fertilizer, 0, 999, base.fertilizer)),
     scene,
     playerTile: {
-      x: Math.floor(clamp(raw.playerTile?.x, 1, scene === 'indoor' ? 9 : 13, base.playerTile.x)),
+      x: Math.floor(clamp(raw.playerTile?.x, 1, scene === 'indoor' ? 9 : 15, base.playerTile.x)),
       y: Math.floor(clamp(raw.playerTile?.y, 2, scene === 'indoor' ? 8 : 17, base.playerTile.y)),
     },
     soil,
     weeds,
     harvestBag: sanitizeBagMap(raw.harvestBag),
     shippingBin: sanitizeBagMap(raw.shippingBin),
+    hasCoop,
+    coopEggs,
+    beachItems,
+    dailyOrders,
+    barrelJobs,
+    collection,
+    petGiftDay: Math.floor(clamp(raw.petGiftDay, 0, 99999, 0)),
     furniture: { outdoor: outdoorFurn, indoor: indoorFurn },
     furnitureInventory,
     nextFurnitureUid: Math.max(10, Math.floor(clamp(raw.nextFurnitureUid, 1, 999999, 10))),
@@ -188,6 +261,8 @@ export function validateAndSanitizeState(raw, now = Date.now()) {
     joystickEnabled: typeof raw.joystickEnabled === 'boolean' ? raw.joystickEnabled : false,
     stats: {
       harvested: Math.floor(clamp(raw.stats?.harvested, 0, 9999999, 0)),
+      fishCaught: Math.floor(clamp(raw.stats?.fishCaught, 0, 9999999, 0)),
+      ordersDone: Math.floor(clamp(raw.stats?.ordersDone, 0, 9999999, 0)),
       earnedTotal: Math.floor(clamp(raw.stats?.earnedTotal, 0, 99999999, 0)),
       daysSlept: Math.floor(clamp(raw.stats?.daysSlept, 0, 99999, 0)),
       timesPetted: Math.floor(clamp(raw.stats?.timesPetted, 0, 9999999, 0)),
