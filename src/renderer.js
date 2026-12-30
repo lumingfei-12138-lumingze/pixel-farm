@@ -241,18 +241,21 @@ export function createRenderer(canvas, assets) {
         const h = tileHash(x, y);
 
         if (isWaterTile(x, y)) {
-          // Animated turquoise sea
-          ctx.fillStyle = '#38bcc7';
-          ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
-          if (assets.sea_tiles) {
-            const waveCol = x === 15 ? 2 : 5;
-            ctx.drawImage(assets.sea_tiles, waveCol * 32, 4 * 32, 32, 32, dx, dy, TILE_SIZE, TILE_SIZE);
+          // Smooth golden sand base + seamless Blob47 turquoise sea (mask 31 = left surf edge, 46 = open sea)
+          if (!drawBlob47Tile(assets.sand_tiles, 46, dx, dy)) {
+            ctx.fillStyle = '#efd28f';
+            ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
           }
-          // Gentle shimmering wave crests
+          const seaIdx = x === 15 ? blob47MaskToIndex(31) : 46;
+          if (!drawBlob47Tile(assets.sea_tiles, seaIdx, dx, dy)) {
+            ctx.fillStyle = '#38bcc7';
+            ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+          }
+          // Gentle shimmering wave glint lines
           const waveShift = Math.round(Math.sin(timeSec * 2.2 + y * 0.9 + x) * 3);
-          ctx.fillStyle = 'rgba(220, 255, 255, 0.45)';
+          ctx.fillStyle = 'rgba(220, 255, 255, 0.35)';
           if (x === 15) {
-            ctx.fillRect(dx + 1 + waveShift * 0.4, dy + 6, 3, 20);
+            ctx.fillRect(dx + 4 + waveShift * 0.35, dy + 6, 2, 20);
           } else if (h % 3 === 0) {
             ctx.fillRect(dx + 6 + waveShift, dy + 14, 10, 2);
           }
@@ -260,17 +263,16 @@ export function createRenderer(canvas, assets) {
         }
 
         if (isSandTile(x, y)) {
-          ctx.fillStyle = '#efd28f';
-          ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
-          if (assets.sand_tiles) {
-            ctx.drawImage(assets.sand_tiles, 2 * 32, 2 * 32, 32, 32, dx, dy, TILE_SIZE, TILE_SIZE);
+          // Plain meadow grass base + seamless Blob47 beach sand edge (mask 31 = continuous vertical left shore)
+          if (!drawBlob47Tile(soilDry, grassTileIdx, dx, dy)) {
+            ctx.fillStyle = '#7fbf4b';
+            ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
           }
-          // Soft grassy edge transition on left of sand
-          ctx.fillStyle = '#7fbf4b';
-          ctx.fillRect(dx, dy, 5, TILE_SIZE);
-          ctx.fillStyle = '#97d15a';
-          ctx.fillRect(dx + 3, dy + (h % 8), 3, 8);
-          ctx.fillRect(dx + 3, dy + 16 + (h % 6), 3, 8);
+          const sandIdx = blob47MaskToIndex(31);
+          if (!drawBlob47Tile(assets.sand_tiles, sandIdx, dx, dy)) {
+            ctx.fillStyle = '#efd28f';
+            ctx.fillRect(dx + 4, dy, TILE_SIZE - 4, TILE_SIZE);
+          }
           continue;
         }
 
