@@ -83,37 +83,43 @@ export function updatePlayerRuntime(player, state, dt, joystickVec = null) {
   player.movingByJoystick = false;
 
   if (player.path.length > 0) {
-    const next = player.path[0];
-    if (!isWalkable(state, state.scene, next.x, next.y)) {
-      player.path = [];
-      player.pendingAction = null;
-      return null;
-    }
     const speed = 4.0;
-    const dx = next.x - player.wx;
-    const dy = next.y - player.wy;
-    const dist = Math.hypot(dx, dy);
+    let remaining = speed * cdt;
 
-    if (Math.abs(dx) >= Math.abs(dy)) {
-      player.facing = dx > 0 ? 'e' : 'w';
-    } else {
-      player.facing = dy > 0 ? 's' : 'n';
-    }
-
-    if (dist <= speed * cdt) {
-      player.wx = next.x;
-      player.wy = next.y;
-      player.path.shift();
-      state.playerTile.x = next.x;
-      state.playerTile.y = next.y;
-      if (player.path.length === 0 && player.pendingAction) {
-        const act = player.pendingAction;
+    while (remaining > 0 && player.path.length > 0) {
+      const next = player.path[0];
+      if (!isWalkable(state, state.scene, next.x, next.y)) {
+        player.path = [];
         player.pendingAction = null;
-        return act;
+        return null;
       }
-    } else {
-      player.wx += (dx / dist) * speed * cdt;
-      player.wy += (dy / dist) * speed * cdt;
+      const dx = next.x - player.wx;
+      const dy = next.y - player.wy;
+      const dist = Math.hypot(dx, dy);
+
+      if (Math.abs(dx) >= Math.abs(dy)) {
+        player.facing = dx > 0 ? 'e' : 'w';
+      } else {
+        player.facing = dy > 0 ? 's' : 'n';
+      }
+
+      if (dist <= remaining) {
+        player.wx = next.x;
+        player.wy = next.y;
+        remaining -= dist;
+        player.path.shift();
+        state.playerTile.x = next.x;
+        state.playerTile.y = next.y;
+        if (player.path.length === 0 && player.pendingAction) {
+          const act = player.pendingAction;
+          player.pendingAction = null;
+          return act;
+        }
+      } else {
+        player.wx += (dx / dist) * remaining;
+        player.wy += (dy / dist) * remaining;
+        remaining = 0;
+      }
     }
   }
 

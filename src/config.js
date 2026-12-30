@@ -479,6 +479,19 @@ export const OUTFITS = {
 
 export const OUTFIT_ORDER = ['none', 'bow', 'straw_hat', 'scarf'];
 
+export const POPPY_SHEET = {
+  cellW: 96,
+  cellH: 64,
+  cols: 9,
+  rows: 7,
+  walkRows: { s: 0, e: 1, n: 2, w: 3 },
+  walkFrames: 8,
+  idleRows: { s: 4, e: 5 },
+  idleFrames: 6,
+  hoeRow: 6,
+  hoeFrames: 9,
+};
+
 export const PET_SPECIES = {
   golden: {
     id: 'golden',

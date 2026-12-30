@@ -11,6 +11,7 @@ import {
   WALLPAPERS,
   FLOORINGS,
   OUTFITS,
+  POPPY_SHEET,
   PET_SPECIES,
 } from './config.js';
 import {
@@ -445,35 +446,34 @@ export function createRenderer(canvas, assets) {
   function drawFarmer(player, timeSec) {
     const img = assets.poppy;
     if (!img) return;
-    let row = 0; // walk_s
+    let row = POPPY_SHEET.walkRows.s;
     let col = 0;
     let flipX = false;
 
     if (player.actionType === 'hoe') {
-      row = 7; // hoe-the-ground_e (9 frames)
-      col = Math.min(8, Math.floor((1 - player.actionTimer / 0.48) * 9));
+      row = POPPY_SHEET.hoeRow; // row 6 (9 frames in 864x448 sheet)
+      col = Math.min(POPPY_SHEET.hoeFrames - 1, Math.floor((1 - player.actionTimer / 0.48) * POPPY_SHEET.hoeFrames));
       flipX = player.facing === 'w';
     } else if (player.path.length > 0 || player.movingByJoystick) {
-      if (player.facing === 's') row = 0;
-      else if (player.facing === 'e') row = 1;
-      else if (player.facing === 'n') row = 2;
-      else if (player.facing === 'w') row = 3;
-      col = Math.floor(player.animTime * 10) % 8;
+      row = POPPY_SHEET.walkRows[player.facing] ?? POPPY_SHEET.walkRows.s;
+      col = Math.floor(player.animTime * 10) % POPPY_SHEET.walkFrames;
     } else {
       if (player.facing === 's') {
-        row = 4;
-        col = Math.floor(timeSec * 5) % 6;
+        row = POPPY_SHEET.idleRows.s;
+        col = Math.floor(timeSec * 5) % POPPY_SHEET.idleFrames;
       } else if (player.facing === 'e' || player.facing === 'w') {
-        row = 5;
-        col = Math.floor(timeSec * 5) % 6;
+        row = POPPY_SHEET.idleRows.e;
+        col = Math.floor(timeSec * 5) % POPPY_SHEET.idleFrames;
         flipX = player.facing === 'w';
       } else {
-        row = 2;
+        row = POPPY_SHEET.walkRows.n;
         col = 0;
       }
     }
 
-    const drawSize = 54;
+    // Preserve exact 96:64 (3:2) aspect ratio so pixels stay crisp with zero drift
+    const drawH = 54;
+    const drawW = Math.round((drawH * POPPY_SHEET.cellW) / POPPY_SHEET.cellH); // 81
     const cx = (player.wx + 0.5) * TILE_SIZE;
     const footY = (player.wy + 0.92) * TILE_SIZE;
 
@@ -486,7 +486,17 @@ export function createRenderer(canvas, assets) {
     ctx.save();
     ctx.translate(Math.round(cx), Math.round(footY));
     if (flipX) ctx.scale(-1, 1);
-    ctx.drawImage(img, col * 64, row * 64, 64, 64, -drawSize / 2, -drawSize + 4, drawSize, drawSize);
+    ctx.drawImage(
+      img,
+      col * POPPY_SHEET.cellW,
+      row * POPPY_SHEET.cellH,
+      POPPY_SHEET.cellW,
+      POPPY_SHEET.cellH,
+      Math.round(-drawW / 2),
+      -drawH + 4,
+      drawW,
+      drawH
+    );
     ctx.restore();
   }
 

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stardew-pocket-v5';
+const CACHE_NAME = 'stardew-pocket-v6';
 
 const PRECACHE = [
   './',
