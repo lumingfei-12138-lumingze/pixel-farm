@@ -38,6 +38,7 @@ import {
   getSeasonDay,
   getSoilAt,
   getWeedAt,
+  resolveOutdoorTileIntent,
   getFurnitureList,
   getFurnitureAt,
   getItemSellPrice,
@@ -230,16 +231,16 @@ function updateHint() {
     if (state.scene === 'indoor') {
       elHint.textContent = '点红木床睡觉推进生长 · 点门口地毯出门';
     } else if (state.selectedTool === 'smart') {
-      elHint.textContent = '点耕地种收 · 点木桶酿果酱 · 点栈桥钓鱼 · 点沙滩捡贝壳';
+      elHint.textContent = '漫步模式：点草地只走路 · 点耕地/设施自动互动 · 挖新地请切「锄头」';
     } else if (state.selectedTool === 'hoe') {
-      elHint.textContent = '锄头 (-4体力)：点草地或杂草开垦新农田';
+      elHint.textContent = '⛏️ 开垦模式 (-4⚡)：点亮框草地或杂草挖地 · 再点「锄头」退回漫步';
     } else if (state.selectedTool === 'water') {
-      elHint.textContent = `水壶 (-2体力)：点耕地浇水 · 点石井打水补满`;
+      elHint.textContent = '水壶 (-2⚡)：点耕地浇水 · 点石井补满 · 再点「水壶」退回漫步';
     } else if (state.selectedTool === 'seed') {
       const c = CROPS[state.selectedCropId];
-      elHint.textContent = `已选 ${c.name} (${c.seedCost}G)：点空耕地播种`;
+      elHint.textContent = `已选 ${c.name} (${c.seedCost}G)：点空耕地播种 · 点草地只走路`;
     } else if (state.selectedTool === 'fertilizer') {
-      elHint.textContent = `肥料 (剩${state.fertilizer})：点耕地加速+40%并提升金星率`;
+      elHint.textContent = `肥料 (剩${state.fertilizer})：点耕地加速+40%并提金星率 · 再点退回漫步`;
     }
   } else if (activeTab === 'decor') {
     const label = state.scene === 'indoor' ? '小屋' : '院子';
@@ -254,7 +255,7 @@ function updateHint() {
 function renderFarmTray() {
   const curCrop = CROPS[state.selectedCropId];
   const items = [
-    { id: 'smart', label: '智能', sub: '自动', img: getImageUrl('ui_sun') },
+    { id: 'smart', label: '漫步', sub: '走/互动', img: getImageUrl('ui_sun') },
     { id: 'hoe', label: '锄头', sub: '-4⚡', img: getImageUrl('ui_hoe') },
     { id: 'water', label: '水壶', sub: `${state.waterCan}💧`, img: getImageUrl('ui_watering_can') },
     { id: 'seed', label: curCrop.name, sub: `${curCrop.seedCost}G`, img: getImageUrl(curCrop.sprite) },
@@ -280,6 +281,10 @@ function renderFarmTray() {
           state.selectedTool = 'seed';
           seedPickerOpen = true;
         }
+      } else if (it.id !== 'smart' && state.selectedTool === it.id) {
+        // Re-tap active hoe/water/fertilizer to return cleanly to walk mode
+        state.selectedTool = 'smart';
+        seedPickerOpen = false;
       } else {
         state.selectedTool = it.id;
         seedPickerOpen = false;
@@ -1297,18 +1302,7 @@ function executePendingAction(act) {
     }
 
     if (state.selectedTool === 'seed') {
-      if (!soil) {
-        // Smart assist: till first if empty meadow?
-        const t = tillTile(state, act.x, act.y, now);
-        if (t.ok) {
-          triggerPlayerSwing(player, act.x, act.y, 'hoe');
-          audio.play('hoe');
-          renderer.spawnParticle('#c48f5c', wx, wy, 7, 'dot');
-          persist();
-          updateHud();
-        }
-        return;
-      }
+      if (!soil) return;
       const p = plantCrop(state, act.x, act.y, state.selectedCropId, now);
       if (p.ok) {
         audio.play('plant');
@@ -1339,22 +1333,7 @@ function executePendingAction(act) {
       return;
     }
 
-    // Smart tool mode: weed/grass -> till, empty soil -> plant current crop, dry soil -> water
-    if (weed || (!soil && isFarmableMeadowTile(act.x, act.y))) {
-      const t = tillTile(state, act.x, act.y, now);
-      if (t.ok) {
-        triggerPlayerSwing(player, act.x, act.y, 'hoe');
-        audio.play('hoe');
-        renderer.spawnParticle('#c48f5c', wx, wy, 8, 'dot');
-        renderer.spawnFloatingText(t.clearedWeed ? '+2G -4⚡' : '-4⚡', wx, wy - 8, '#ffe69a');
-        persist();
-        updateHud();
-      } else if (t.reason === 'no_stamina') {
-        audio.play('error');
-        showToast('体力不足！进屋上床睡觉吧', 'warn');
-      }
-      return;
-    }
+    // Walk/Smart mode on ALREADY-tilled soil: empty soil -> plant current crop, dry soil -> water, growing -> progress toast
     if (soil && !soil.cropId) {
       const p = plantCrop(state, act.x, act.y, state.selectedCropId, now);
       if (p.ok) {
@@ -1500,9 +1479,8 @@ function handleCanvasTap(ev) {
       if (imm) executePendingAction(imm);
       return;
     }
-    const soil = getSoilAt(state, hit.x, hit.y);
-    const weed = getWeedAt(state, hit.x, hit.y);
-    if (soil || weed || (isFarmableMeadowTile(hit.x, hit.y) && (state.selectedTool === 'hoe' || state.selectedTool === 'smart'))) {
+    const intent = resolveOutdoorTileIntent(state, hit.x, hit.y);
+    if (intent === 'farm' || intent === 'hoe') {
       const imm = setPlayerDestination(
         player,
         state,
@@ -1512,6 +1490,11 @@ function handleCanvasTap(ev) {
         true
       );
       if (imm) executePendingAction(imm);
+      return;
+    }
+    if (intent === 'weed_hint') {
+      showToast('杂草/石块挡路，点底部「锄头」即可清理开垦');
+      setPlayerDestination(player, state, hit.x, hit.y, null, true);
       return;
     }
   } else {

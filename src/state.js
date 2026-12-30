@@ -285,6 +285,15 @@ export function getWeedAt(state, x, y) {
   return state.weeds[tileKey(x, y)] || null;
 }
 
+export function resolveOutdoorTileIntent(state, x, y) {
+  const soil = getSoilAt(state, x, y);
+  const weed = getWeedAt(state, x, y);
+  if (soil) return 'farm';
+  if (state.selectedTool === 'hoe' && (weed || isFarmableMeadowTile(x, y))) return 'hoe';
+  if (weed) return 'weed_hint';
+  return 'walk';
+}
+
 export function getFurnitureList(state, scene = state.scene) {
   return scene === 'indoor' ? state.furniture.indoor : state.furniture.outdoor;
 }

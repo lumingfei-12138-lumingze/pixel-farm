@@ -1171,6 +1171,28 @@ export function createRenderer(canvas, assets) {
     }
   }
 
+  function drawHoeOverlay(state, activeTab, timeSec) {
+    if (activeTab !== 'farm' || state.scene !== 'outdoor' || state.selectedTool !== 'hoe') return;
+    const pulse = 0.14 + (Math.sin(timeSec * 5) * 0.5 + 0.5) * 0.08;
+    const outdoorFurn = getFurnitureList(state, 'outdoor');
+
+    for (let y = 7; y <= 16; y++) {
+      for (let x = 2; x <= 13; x++) {
+        const weed = getWeedAt(state, x, y);
+        const canTill = isFarmableMeadowTile(x, y) && !getSoilAt(state, x, y);
+        if (!weed && !canTill) continue;
+        if (outdoorFurn.some((f) => f.x === x && f.y === y)) continue;
+        const dx = x * TILE_SIZE;
+        const dy = y * TILE_SIZE;
+        ctx.fillStyle = `rgba(255, 224, 120, ${pulse.toFixed(3)})`;
+        ctx.fillRect(dx + 1, dy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+        ctx.strokeStyle = 'rgba(255, 232, 145, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(dx + 1.5, dy + 1.5, TILE_SIZE - 3, TILE_SIZE - 3);
+      }
+    }
+  }
+
   function render(state, player, petRuntimes, activeTab, timeSec, dt) {
     ctx.imageSmoothingEnabled = false;
     updateEffects(dt, state.scene, state.weather);
@@ -1201,6 +1223,7 @@ export function createRenderer(canvas, assets) {
       drawIndoorRoom(state, timeSec);
     }
     drawDecorOverlay(state, activeTab, timeSec);
+    drawHoeOverlay(state, activeTab, timeSec);
     drawSceneEntities(state, player, petRuntimes, timeSec, sunset);
     drawWorldEffects(state, sunset);
 
