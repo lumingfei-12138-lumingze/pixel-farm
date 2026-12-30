@@ -101,26 +101,20 @@ export const IMAGE_MANIFEST = {
   custom_pet_bowl: './assets/custom/pet-bowl.png',
 };
 
-// Priority sprites needed for the very first outdoor screen
+// Priority sprites needed for the very first outdoor screen (character & pet FIRST!)
 export const CORE_ASSET_KEYS = [
-  'soil_tiles',
-  'sand_tiles',
-  'sea_tiles',
-  'cottage',
   'poppy',
   'pet_golden',
   'outfit_bow',
+  'cottage',
+  'soil_tiles',
   'tree_cherry',
   'tree_oak',
   'tree_apple',
   'prop_stone_well',
   'prop_honey_crate',
   'prop_signpost',
-  'prop_pier',
   'int_barrel_keg',
-  'detail_seashell',
-  'detail_starfish',
-  'ui_honey',
   'prop_stepping_stones',
   'prop_picket_fence',
   'prop_garden_bench',
@@ -132,6 +126,12 @@ export const CORE_ASSET_KEYS = [
   'crop_seedling',
   'crop_carrots',
   'grass_tuft',
+  'ui_honey',
+  'sand_tiles',
+  'sea_tiles',
+  'prop_pier',
+  'detail_seashell',
+  'detail_starfish',
 ];
 
 const CORE_SET = new Set(CORE_ASSET_KEYS);
@@ -149,6 +149,8 @@ export function createAssetStore() {
     _done: 0,
     _total: total,
     _coreReady: false,
+    _failed: new Set(),
+    _retrying: false,
   };
 }
 
@@ -162,30 +164,42 @@ function loadImageOnce(src, timeoutMs) {
       img.onload = null;
       img.onerror = null;
       img.src = '';
-      resolve(null);
+      resolve({ img: null, timedOut: true });
     }, timeoutMs);
 
     img.onload = () => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(img);
+      resolve({ img, timedOut: false });
     };
     img.onerror = () => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(null);
+      resolve({ img: null, timedOut: false });
     };
     img.src = src;
   });
 }
 
-async function loadImageSafe(src, timeoutMs = 8000, retries = 1) {
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function loadImageSafe(src, timeoutMs = 15000, retries = 2) {
+  let lastTimedOut = false;
   for (let attempt = 0; attempt <= retries; attempt++) {
-    const url = attempt === 0 ? src : `${src}${src.includes('?') ? '&' : '?'}r=${attempt}`;
-    const img = await loadImageOnce(url, timeoutMs);
+    if (attempt > 0) {
+      await sleepMs(700 * attempt);
+    }
+    // Keep clean src on attempt 0 and timeout retries so SW/HTTP cache hits cleanly;
+    // append cache-buster only after an actual error or on the final attempt.
+    const useBust = attempt > 0 && (!lastTimedOut || attempt === retries);
+    const url = useBust ? `${src}${src.includes('?') ? '&' : '?'}r=${attempt}` : src;
+    const { img, timedOut } = await loadImageOnce(url, timeoutMs);
     if (img) return img;
+    lastTimedOut = timedOut;
   }
   return null;
 }
@@ -255,10 +269,55 @@ function buildDerivedAsset(assets, key, img) {
 }
 
 /**
- * Progressively loads CORE_ASSET_KEYS first, then streams remaining sprites in the background.
- * Bounded concurrency (6) + per-image timeout/retry guarantees slow mobile WebViews never hang.
+ * Retries any assets recorded in assets._failed (CORE_SET keys prioritized first).
  */
-export function startAssetLoading(assets, onProgress = null, concurrency = 6) {
+export async function retryFailedAssets(assets, onProgress = null) {
+  if (!assets || assets._retrying || !assets._failed || assets._failed.size === 0) return assets;
+  assets._retrying = true;
+  try {
+    const failedKeys = Array.from(assets._failed);
+    failedKeys.sort((a, b) => (CORE_SET.has(a) ? 0 : 1) - (CORE_SET.has(b) ? 0 : 1));
+    const queue = [...failedKeys];
+
+    async function worker() {
+      while (queue.length > 0) {
+        const key = queue.shift();
+        const src = IMAGE_MANIFEST[key];
+        if (!src || assets[key]) {
+          assets._failed.delete(key);
+          continue;
+        }
+        const img = await loadImageSafe(src, 15000, 1);
+        if (img) {
+          assets[key] = img;
+          assets._failed.delete(key);
+          buildDerivedAsset(assets, key, img);
+          if (onProgress) {
+            onProgress({
+              key,
+              coreDone: assets._coreDone,
+              coreTotal: assets._coreTotal,
+              done: assets._done,
+              total: assets._total,
+              coreReady: assets._coreReady,
+            });
+          }
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: 2 }, () => worker()));
+  } finally {
+    assets._retrying = false;
+  }
+  return assets;
+}
+
+/**
+ * Progressively loads CORE_ASSET_KEYS first, then streams remaining sprites in the background.
+ * Concurrency 4 + 15s timeout/retry + automatic background recovery keeps slow mobile WebViews reliable.
+ */
+export function startAssetLoading(assets, onProgress = null, concurrency = 4) {
   const restKeys = Object.keys(IMAGE_MANIFEST).filter((k) => !CORE_SET.has(k));
   const queue = [...CORE_ASSET_KEYS, ...restKeys];
 
@@ -266,10 +325,13 @@ export function startAssetLoading(assets, onProgress = null, concurrency = 6) {
     while (queue.length > 0) {
       const key = queue.shift();
       const src = IMAGE_MANIFEST[key];
-      const img = await loadImageSafe(src, 8000, 1);
+      const img = await loadImageSafe(src, 15000, 2);
       if (img) {
         assets[key] = img;
+        assets._failed.delete(key);
         buildDerivedAsset(assets, key, img);
+      } else {
+        assets._failed.add(key);
       }
       assets._done += 1;
       if (CORE_SET.has(key)) {
@@ -294,6 +356,17 @@ export function startAssetLoading(assets, onProgress = null, concurrency = 6) {
   const workers = Array.from({ length: Math.max(1, concurrency) }, () => worker());
   return Promise.all(workers).then(() => {
     assets._coreReady = true;
+    // Schedule automatic background retry rounds (4s, 8s, 12s) if any sprites failed on flaky mobile links
+    if (assets._failed.size > 0 && typeof setTimeout === 'function') {
+      const delays = [4000, 8000, 12000];
+      delays.forEach((delayMs) => {
+        setTimeout(() => {
+          if (assets._failed.size > 0) {
+            retryFailedAssets(assets, onProgress).catch(() => {});
+          }
+        }, delayMs);
+      });
+    }
     return assets;
   });
 }

@@ -100,7 +100,7 @@ import {
   loadFromLocalStorage,
   clearLocalStorage,
 } from './storage.js';
-import { createAssetStore, startAssetLoading, getImageUrl } from './assets.js';
+import { createAssetStore, startAssetLoading, retryFailedAssets, getImageUrl } from './assets.js';
 import { createRenderer } from './renderer.js';
 import { createAudio } from './audio.js';
 
@@ -1616,9 +1616,14 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     syncOfflineProgress(state, Date.now());
     updateHud();
+    retryFailedAssets(assets).catch(() => {});
   } else {
     persist();
   }
+});
+
+window.addEventListener('online', () => {
+  retryFailedAssets(assets).catch(() => {});
 });
 
 // ---- Game Loop ----

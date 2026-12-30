@@ -513,9 +513,88 @@ export function createRenderer(canvas, assets) {
     }
   }
 
+  function drawFarmerFallback(cx, footY, player, timeSec) {
+    const moving = player.path.length > 0 || player.movingByJoystick;
+    const bob = moving ? -Math.abs(Math.sin(player.animTime * 11)) * 2 : Math.sin(timeSec * 4) * 0.6;
+    const legSwing = moving ? Math.round(Math.sin(player.animTime * 11) * 2.5) : 0;
+    const flipX = player.facing === 'w';
+
+    ctx.save();
+    ctx.translate(Math.round(cx), Math.round(footY + bob));
+    if (flipX) ctx.scale(-1, 1);
+
+    // Animated boots
+    ctx.fillStyle = '#3b2213';
+    ctx.fillRect(-7, -5 + Math.max(0, -legSwing), 6, 5);
+    ctx.fillRect(1, -5 + Math.max(0, legSwing), 6, 5);
+    ctx.fillStyle = '#8c3d28';
+    ctx.fillRect(-6, -4 + Math.max(0, -legSwing), 4, 3);
+    ctx.fillRect(2, -4 + Math.max(0, legSwing), 4, 3);
+
+    // Blue overalls & warm yellow shirt
+    ctx.fillStyle = '#2b160c';
+    ctx.fillRect(-9, -18, 18, 14);
+    ctx.fillStyle = '#f2be42';
+    ctx.fillRect(-8, -17, 16, 6);
+    ctx.fillStyle = '#2a6f8f';
+    ctx.fillRect(-7, -12, 14, 7);
+    ctx.fillStyle = '#3f95b8';
+    ctx.fillRect(-5, -14, 3, 4);
+    ctx.fillRect(2, -14, 3, 4);
+    ctx.fillStyle = '#ffd966';
+    ctx.fillRect(-4, -12, 1, 1);
+    ctx.fillRect(3, -12, 1, 1);
+
+    // Head & face
+    ctx.fillStyle = '#2b160c';
+    ctx.fillRect(-8, -29, 16, 12);
+    ctx.fillStyle = '#5c331a';
+    ctx.fillRect(-7, -28, 14, 10);
+    if (player.facing !== 'n') {
+      ctx.fillStyle = '#ffd8b0';
+      ctx.fillRect(-5, -26, 10, 8);
+      ctx.fillStyle = '#1c120d';
+      const eyeShift = player.facing === 'e' || player.facing === 'w' ? 2 : 0;
+      ctx.fillRect(-3 + eyeShift, -23, 2, 3);
+      ctx.fillRect(2 + eyeShift, -23, 2, 3);
+      ctx.fillStyle = '#f29a94';
+      ctx.fillRect(-4 + eyeShift, -20, 2, 1);
+      ctx.fillRect(3 + eyeShift, -20, 2, 1);
+    }
+
+    // Crisp straw sunhat with red ribbon
+    ctx.fillStyle = '#2b160c';
+    ctx.fillRect(-13, -31, 26, 5);
+    ctx.fillRect(-9, -37, 18, 7);
+    ctx.fillStyle = '#d9a444';
+    ctx.fillRect(-12, -30, 24, 3);
+    ctx.fillStyle = '#f4cf72';
+    ctx.fillRect(-11, -30, 22, 2);
+    ctx.fillRect(-8, -36, 16, 5);
+    ctx.fillStyle = '#ffebb0';
+    ctx.fillRect(-6, -35, 10, 2);
+    ctx.fillStyle = '#d93848';
+    ctx.fillRect(-8, -32, 16, 2);
+
+    ctx.restore();
+  }
+
   function drawFarmer(player, timeSec) {
+    const cx = (player.wx + 0.5) * TILE_SIZE;
+    const footY = (player.wy + 0.92) * TILE_SIZE;
+
+    // Ground contact shadow (always visible even before poppy.png finishes loading)
+    ctx.fillStyle = 'rgba(30, 16, 8, 0.3)';
+    ctx.beginPath();
+    ctx.ellipse(cx, footY - 2, 11, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
     const img = assets.poppy;
-    if (!img) return;
+    if (!img) {
+      drawFarmerFallback(cx, footY, player, timeSec);
+      return;
+    }
+
     let row = POPPY_SHEET.walkRows.s;
     let col = 0;
     let flipX = false;
@@ -544,14 +623,6 @@ export function createRenderer(canvas, assets) {
     // Preserve exact 96:64 (3:2) aspect ratio so pixels stay crisp with zero drift
     const drawH = 54;
     const drawW = Math.round((drawH * POPPY_SHEET.cellW) / POPPY_SHEET.cellH); // 81
-    const cx = (player.wx + 0.5) * TILE_SIZE;
-    const footY = (player.wy + 0.92) * TILE_SIZE;
-
-    // Ground contact shadow
-    ctx.fillStyle = 'rgba(30, 16, 8, 0.3)';
-    ctx.beginPath();
-    ctx.ellipse(cx, footY - 2, 11, 5, 0, 0, Math.PI * 2);
-    ctx.fill();
 
     ctx.save();
     ctx.translate(Math.round(cx), Math.round(footY));
@@ -570,15 +641,75 @@ export function createRenderer(canvas, assets) {
     ctx.restore();
   }
 
+  function drawPetFallback(cx, footY, pet, bob, flipX, timeSec) {
+    const coat = pet.species === 'cat' ? '#e88c38' : pet.species === 'corgi' ? '#e09348' : '#eba946';
+    const light = pet.species === 'cat' ? '#ffd9a8' : '#fff1cf';
+    const wag = Math.round(Math.sin(timeSec * 10) * 2);
+
+    ctx.save();
+    ctx.translate(Math.round(cx), Math.round(footY + bob));
+    if (flipX) ctx.scale(-1, 1);
+
+    // Wagging tail
+    ctx.fillStyle = '#2b160c';
+    ctx.fillRect(-13, -15 + wag, 5, 5);
+    ctx.fillStyle = coat;
+    ctx.fillRect(-12, -14 + wag, 3, 3);
+
+    // Body + legs
+    ctx.fillStyle = '#2b160c';
+    ctx.fillRect(-9, -14, 18, 11);
+    ctx.fillRect(-8, -4, 4, 4);
+    ctx.fillRect(4, -4, 4, 4);
+    ctx.fillStyle = coat;
+    ctx.fillRect(-8, -13, 16, 9);
+    ctx.fillRect(-7, -4, 2, 3);
+    ctx.fillRect(5, -4, 2, 3);
+    ctx.fillStyle = light;
+    ctx.fillRect(-5, -7, 10, 3);
+
+    // Head + ears + eye
+    ctx.fillStyle = '#2b160c';
+    ctx.fillRect(1, -22, 12, 11);
+    ctx.fillRect(2, -25, 4, 4);
+    ctx.fillRect(8, -24, 4, 3);
+    ctx.fillStyle = coat;
+    ctx.fillRect(2, -21, 10, 9);
+    ctx.fillRect(3, -24, 2, 3);
+    ctx.fillStyle = light;
+    ctx.fillRect(7, -16, 5, 4);
+    ctx.fillStyle = '#1c120d';
+    ctx.fillRect(8, -19, 2, 2);
+    ctx.fillRect(11, -16, 2, 2);
+
+    ctx.restore();
+  }
+
   function drawPet(pet, rt, timeSec) {
     const sp = PET_SPECIES[pet.species];
     if (!sp) return;
-    const sheet = assets[sp.sheet];
-    if (!sheet) return;
 
     const isWalking = rt.state === 'walk' || rt.state === 'walk_to_spot';
     const isHappy = rt.state === 'happy' || rt.state === 'eat';
     const isSleep = rt.state === 'sleep';
+
+    const cx = (rt.wx + 0.5) * TILE_SIZE;
+    const footY = (rt.wy + 0.9) * TILE_SIZE;
+    const bob = isHappy ? -Math.abs(Math.sin(rt.animTime * 11)) * 5 : isSleep ? 2 : 0;
+    const scaleY = isSleep ? 0.86 : 1;
+    const flipX = rt.dir < 0;
+
+    // Ground contact shadow (always visible while sprite loads)
+    ctx.fillStyle = 'rgba(30, 16, 8, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(cx, footY - 2, 12, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const sheet = assets[sp.sheet];
+    if (!sheet) {
+      drawPetFallback(cx, footY, pet, bob, flipX, timeSec);
+      return;
+    }
 
     let row = 0;
     let col = 0;
@@ -592,18 +723,6 @@ export function createRenderer(canvas, assets) {
       const frameCount = isWalking ? sp.walkFrames : sp.idleFrames;
       col = Math.floor(rt.animTime * (isWalking ? 8 : 5)) % frameCount;
     }
-
-    const cx = (rt.wx + 0.5) * TILE_SIZE;
-    const footY = (rt.wy + 0.9) * TILE_SIZE;
-    const bob = isHappy ? -Math.abs(Math.sin(rt.animTime * 11)) * 5 : isSleep ? 2 : 0;
-    const scaleY = isSleep ? 0.86 : 1;
-    const flipX = rt.dir < 0;
-
-    // Ground contact shadow
-    ctx.fillStyle = 'rgba(30, 16, 8, 0.28)';
-    ctx.beginPath();
-    ctx.ellipse(cx, footY - 2, 12, 4.5, 0, 0, Math.PI * 2);
-    ctx.fill();
 
     ctx.save();
     ctx.translate(Math.round(cx), Math.round(footY + bob));

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'stardew-pocket-v9';
+const CACHE_NAME = 'stardew-pocket-v10';
 
 const PRECACHE = [
   './',
@@ -8,6 +8,8 @@ const PRECACHE = [
   './icons/icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
+  './assets/honeybell/poppy.png',
+  './assets/custom/golden-retriever.png',
   './src/config.js',
   './src/maps.js',
   './src/pathfinding.js',
