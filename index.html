@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#6e3d1e" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="星露小院" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icons/icon-180.png" />
+    <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+    <title>星露小院 · 像素农场</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Top compact HUD: Day / Coins / Stamina / Watering Can / Audio -->
+      <header class="hud">
+        <div class="hud-chip day-chip" id="hud-day">第1天</div>
+        <div class="hud-chip coin-chip" id="hud-coin-chip">
+          <img src="./assets/honeybell/ui/coin.png" class="pixel-img hud-mini-icon" alt="金币" />
+          <span id="hud-coins">120G</span>
+        </div>
+        <div class="hud-stamina" id="hud-stamina-box" title="体力">
+          <span class="stamina-label">⚡</span>
+          <div class="stamina-bar">
+            <div id="hud-stamina-fill"></div>
+          </div>
+          <span id="hud-stamina-text">100</span>
+        </div>
+        <div class="hud-chip water-chip" id="hud-water-chip" title="水壶余量">
+          <img src="./assets/honeybell/ui/watering-can.png" class="pixel-img hud-mini-icon" alt="水壶" />
+          <span id="hud-water">20</span>
+        </div>
+        <button type="button" class="hud-sound-btn" id="btn-sound" aria-label="切换音效">🔊</button>
+      </header>
+
+      <!-- Main scrolling pixel-art game viewport -->
+      <main class="stage">
+        <div class="canvas-wrap">
+          <canvas id="game-canvas" width="288" height="416" aria-label="星露小院主画面"></canvas>
+
+          <div class="stage-top-bar">
+            <button type="button" class="scene-pill" id="btn-scene-switch">🏠 进屋</button>
+            <button type="button" class="joy-toggle" id="btn-joy-toggle" aria-label="开关虚拟摇杆">🕹️</button>
+          </div>
+
+          <!-- Optional thumb virtual joystick (bottom-left) -->
+          <div id="virtual-joy" class="virtual-joy hidden" aria-label="虚拟摇杆">
+            <div class="joy-knob" id="joy-knob"></div>
+          </div>
+
+          <div id="toast" class="toast" role="status" aria-live="polite"></div>
+          <div id="context-hint" class="context-hint"></div>
+        </div>
+      </main>
+
+      <!-- Contextual trays above bottom dock -->
+      <section class="tray tray-farm" id="tray-farm" aria-label="农耕工具栏"></section>
+      <section class="tray-seeds hidden" id="picker-seeds" aria-label="选择种子"></section>
+      <section class="drawer-decor hidden" id="drawer-decor" aria-label="装扮面板"></section>
+      <section class="drawer-pet hidden" id="drawer-pet" aria-label="宠物互动与换装"></section>
+
+      <!-- Bottom 4-tab navigation dock -->
+      <nav class="dock" aria-label="主导航">
+        <button type="button" class="dock-btn active" data-tab="farm">
+          <span class="dock-emoji">🌱</span>
+          <span>农耕</span>
+        </button>
+        <button type="button" class="dock-btn" data-tab="decor">
+          <span class="dock-emoji">🛋️</span>
+          <span>装扮</span>
+        </button>
+        <button type="button" class="dock-btn" data-tab="pet">
+          <span class="dock-emoji">🐶</span>
+          <span>宠物</span>
+        </button>
+        <button type="button" class="dock-btn" data-tab="bag">
+          <span class="dock-emoji">🎒</span>
+          <span>背包</span>
+        </button>
+      </nav>
+
+      <!-- Overlays: Bag/Settings modal + Sleep confirmation + Morning Settlement -->
+      <div id="modal-backdrop" class="modal-backdrop hidden"></div>
+      <section id="modal-panel" class="modal-panel hidden" role="dialog" aria-modal="true"></section>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

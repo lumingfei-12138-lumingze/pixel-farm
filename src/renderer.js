@@ -1,0 +1,883 @@
+import {
+  TILE_SIZE,
+  VIEW_W,
+  VIEW_H,
+  OUTDOOR_COLS,
+  OUTDOOR_ROWS,
+  INDOOR_COLS,
+  INDOOR_ROWS,
+  CROPS,
+  FURNITURE,
+  WALLPAPERS,
+  FLOORINGS,
+  OUTFITS,
+  PET_SPECIES,
+} from './config.js';
+import {
+  COTTAGE_RECT,
+  WELL_TILE,
+  SHIPPING_BIN_TILE,
+  OUTDOOR_TREES,
+  OUTDOOR_STATIC_PROPS,
+  PATH_STONES,
+  INDOOR_EXIT_TILE,
+  isWaterTile,
+  isSandTile,
+  isFarmableMeadowTile,
+  computeBlob47Mask,
+  blob47MaskToIndex,
+} from './maps.js';
+import { getSoilAt, getWeedAt, getCropStage, isCropReady, getFurnitureList, isDecoratableTile } from './state.js';
+
+function tileHash(x, y) {
+  let n = x * 374761393 + y * 668265263;
+  n = (n ^ (n >> 13)) * 1274126177;
+  return (n ^ (n >> 16)) >>> 0;
+}
+
+export function isSunsetActive(state) {
+  if (state.dayMode === 'sunset') return true;
+  if (state.dayMode === 'auto') {
+    const h = new Date().getHours();
+    return h >= 17 || h < 6;
+  }
+  return false;
+}
+
+export function createRenderer(canvas, assets) {
+  const ctx = canvas.getContext('2d', { alpha: false });
+  canvas.width = VIEW_W;
+  canvas.height = VIEW_H;
+
+  let camX = 0;
+  let camY = 0;
+  let camInitialized = false;
+  let fadeAlpha = 0;
+  let tapReticle = null; // { x, y, life }
+
+  const particles = [];
+  const floatingTexts = [];
+  const smoke = [];
+  let smokeTimer = 0;
+
+  // Ambient butterflies outdoors
+  const butterflies = [
+    { x: 180, y: 290, vx: 12, vy: 5, sprite: 'butterfly_blue', phase: 0 },
+    { x: 340, y: 360, vx: -10, vy: 7, sprite: 'butterfly_orange', phase: 2.1 },
+    { x: 250, y: 460, vx: 9, vy: -6, sprite: 'butterfly_blue', phase: 4.3 },
+  ];
+
+  function snapCamera(player, scene) {
+    const target = computeCameraTarget(player, scene);
+    camX = target.x;
+    camY = target.y;
+    camInitialized = true;
+  }
+
+  function computeCameraTarget(player, scene) {
+    if (scene === 'indoor') {
+      const worldW = INDOOR_COLS * TILE_SIZE;
+      const worldH = INDOOR_ROWS * TILE_SIZE;
+      return {
+        x: Math.round((worldW - VIEW_W) / 2),
+        y: Math.round((worldH - VIEW_H) / 2) - 8,
+      };
+    }
+    const worldW = OUTDOOR_COLS * TILE_SIZE;
+    const worldH = OUTDOOR_ROWS * TILE_SIZE;
+    const px = (player.wx + 0.5) * TILE_SIZE;
+    const py = (player.wy + 0.5) * TILE_SIZE;
+    return {
+      x: Math.max(0, Math.min(worldW - VIEW_W, px - VIEW_W / 2)),
+      y: Math.max(0, Math.min(worldH - VIEW_H, py - VIEW_H / 2)),
+    };
+  }
+
+  function clientToTile(clientX, clientY, scene) {
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const vx = ((clientX - rect.left) / rect.width) * VIEW_W;
+    const vy = ((clientY - rect.top) / rect.height) * VIEW_H;
+    const wx = vx + camX;
+    const wy = vy + camY;
+    const x = Math.floor(wx / TILE_SIZE);
+    const y = Math.floor(wy / TILE_SIZE);
+    const maxCols = scene === 'indoor' ? INDOOR_COLS : OUTDOOR_COLS;
+    const maxRows = scene === 'indoor' ? INDOOR_ROWS : OUTDOOR_ROWS;
+    if (x < 0 || x >= maxCols || y < 0 || y >= maxRows) return null;
+    return { x, y, wx, wy };
+  }
+
+  function setTapReticle(x, y) {
+    tapReticle = { x, y, life: 0.45 };
+  }
+
+  function spawnParticle(color, wx, wy, count = 5, kind = 'dot') {
+    for (let i = 0; i < count; i++) {
+      particles.push({
+        x: wx + (Math.random() - 0.5) * 14,
+        y: wy + (Math.random() - 0.5) * 8,
+        vx: (Math.random() - 0.5) * 34,
+        vy: -24 - Math.random() * 24,
+        color,
+        kind,
+        life: 0,
+        maxLife: 0.65 + Math.random() * 0.35,
+      });
+    }
+  }
+
+  function spawnFloatingText(text, wx, wy, color = '#fff7d6') {
+    floatingTexts.push({
+      text,
+      x: wx,
+      y: wy,
+      vy: -24,
+      color,
+      life: 0,
+      maxLife: 1.15,
+    });
+  }
+
+  function setFade(alpha) {
+    fadeAlpha = Math.max(0, Math.min(1, alpha));
+  }
+
+  function updateEffects(dt, scene) {
+    const cdt = Math.min(dt, 0.08);
+    if (tapReticle) {
+      tapReticle.life -= cdt;
+      if (tapReticle.life <= 0) tapReticle = null;
+    }
+
+    if (scene === 'outdoor') {
+      smokeTimer += cdt;
+      if (smokeTimer >= 0.9) {
+        smokeTimer = 0;
+        smoke.push({
+          x: (COTTAGE_RECT.x + 2.8) * TILE_SIZE,
+          y: COTTAGE_RECT.y * TILE_SIZE + 10,
+          vx: 8 + Math.random() * 6,
+          vy: -14 - Math.random() * 5,
+          life: 0,
+          maxLife: 2.3,
+        });
+      }
+      for (const b of butterflies) {
+        b.phase += cdt * 7;
+        b.x += b.vx * cdt;
+        b.y += (b.vy + Math.sin(b.phase * 0.5) * 12) * cdt;
+        if (b.x < 60 || b.x > 440) b.vx *= -1;
+        if (b.y < 140 || b.y > 540) b.vy *= -1;
+      }
+    }
+
+    for (let i = smoke.length - 1; i >= 0; i--) {
+      const s = smoke[i];
+      s.life += cdt;
+      s.x += s.vx * cdt;
+      s.y += s.vy * cdt;
+      if (s.life >= s.maxLife) smoke.splice(i, 1);
+    }
+
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.life += cdt;
+      p.x += p.vx * cdt;
+      p.y += p.vy * cdt;
+      if (p.kind !== 'heart') p.vy += 60 * cdt;
+      if (p.life >= p.maxLife) particles.splice(i, 1);
+    }
+
+    for (let i = floatingTexts.length - 1; i >= 0; i--) {
+      const ft = floatingTexts[i];
+      ft.life += cdt;
+      ft.y += ft.vy * cdt;
+      ft.vy *= 0.92;
+      if (ft.life >= ft.maxLife) floatingTexts.splice(i, 1);
+    }
+  }
+
+  function drawHeartPixel(x, y, scale = 1) {
+    const px = Math.round(x);
+    const py = Math.round(y);
+    const pts = [
+      [-2, -1], [-1, -2], [1, -2], [2, -1],
+      [-2, 0], [-1, -1], [0, -1], [1, -1], [2, 0],
+      [-1, 0], [0, 0], [1, 0],
+      [-1, 1], [0, 1], [1, 1],
+      [0, 2],
+    ];
+    ctx.fillStyle = '#3b2213';
+    for (const [dx, dy] of pts) {
+      ctx.fillRect(px + dx * scale - 1, py + dy * scale - 1, scale + 2, scale + 2);
+    }
+    ctx.fillStyle = '#f2576b';
+    for (const [dx, dy] of pts) {
+      ctx.fillRect(px + dx * scale, py + dy * scale, scale, scale);
+    }
+    ctx.fillStyle = '#ffbcc6';
+    ctx.fillRect(px - scale, py - scale, scale, scale);
+  }
+
+  function drawBlob47Tile(atlas, idx, dx, dy) {
+    if (!atlas) return false;
+    const col = idx % 8;
+    const row = Math.floor(idx / 8);
+    ctx.drawImage(atlas, col * 32, row * 32, 32, 32, dx, dy, TILE_SIZE, TILE_SIZE);
+    return true;
+  }
+
+  function drawOutdoorGround(state, timeSec) {
+    const soilDry = assets.soil_tiles;
+    const soilWet = assets.soil_tiles_wet || soilDry;
+    const grassTileIdx = 47; // plain meadow grass in Honeybell blob47 atlas
+
+    for (let y = 0; y < OUTDOOR_ROWS; y++) {
+      for (let x = 0; x < OUTDOOR_COLS; x++) {
+        const dx = x * TILE_SIZE;
+        const dy = y * TILE_SIZE;
+        const h = tileHash(x, y);
+
+        if (isWaterTile(x, y)) {
+          // Animated turquoise sea
+          ctx.fillStyle = '#38bcc7';
+          ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+          if (assets.sea_tiles) {
+            const waveCol = x === 15 ? 2 : 5;
+            ctx.drawImage(assets.sea_tiles, waveCol * 32, 4 * 32, 32, 32, dx, dy, TILE_SIZE, TILE_SIZE);
+          }
+          // Gentle shimmering wave crests
+          const waveShift = Math.round(Math.sin(timeSec * 2.2 + y * 0.9 + x) * 3);
+          ctx.fillStyle = 'rgba(220, 255, 255, 0.45)';
+          if (x === 15) {
+            ctx.fillRect(dx + 1 + waveShift * 0.4, dy + 6, 3, 20);
+          } else if (h % 3 === 0) {
+            ctx.fillRect(dx + 6 + waveShift, dy + 14, 10, 2);
+          }
+          continue;
+        }
+
+        if (isSandTile(x, y)) {
+          ctx.fillStyle = '#efd28f';
+          ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+          if (assets.sand_tiles) {
+            ctx.drawImage(assets.sand_tiles, 2 * 32, 2 * 32, 32, 32, dx, dy, TILE_SIZE, TILE_SIZE);
+          }
+          // Soft grassy edge transition on left of sand
+          ctx.fillStyle = '#7fbf4b';
+          ctx.fillRect(dx, dy, 5, TILE_SIZE);
+          ctx.fillStyle = '#97d15a';
+          ctx.fillRect(dx + 3, dy + (h % 8), 3, 8);
+          ctx.fillRect(dx + 3, dy + 16 + (h % 6), 3, 8);
+          continue;
+        }
+
+        // Meadow grass from authentic Honeybell atlas (plain grass tile index 47)
+        if (!drawBlob47Tile(soilDry, grassTileIdx, dx, dy)) {
+          ctx.fillStyle = (x + y) % 2 === 0 ? '#7fbf4b' : '#75b543';
+          ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+        }
+
+        // Tiny scattered clovers / wildflowers on empty meadow tiles
+        const soil = getSoilAt(state, x, y);
+        if (!soil && y >= 2 && y < OUTDOOR_ROWS - 1 && x >= 1 && x <= 13) {
+          if (h % 17 === 0 && assets.detail_daisy) {
+            ctx.drawImage(assets.detail_daisy, dx + 8, dy + 10, 14, 14);
+          } else if (h % 23 === 0 && assets.detail_clover) {
+            ctx.drawImage(assets.detail_clover, dx + 6, dy + 12, 14, 14);
+          } else if (h % 29 === 0 && assets.detail_buttercup) {
+            ctx.drawImage(assets.detail_buttercup, dx + 10, dy + 8, 12, 12);
+          }
+        }
+      }
+    }
+
+    // Subtle organic Blob47 tilled farmland (auto-connected borders + wet soil tint!)
+    const hasSoil = (tx, ty) => Boolean(getSoilAt(state, tx, ty));
+    for (const soil of Object.values(state.soil)) {
+      const mask = computeBlob47Mask(hasSoil, soil.x, soil.y);
+      const idx = blob47MaskToIndex(mask);
+      const dx = soil.x * TILE_SIZE;
+      const dy = soil.y * TILE_SIZE;
+      drawBlob47Tile(soil.watered ? soilWet : soilDry, idx, dx, dy);
+      if (soil.fertilized) {
+        // Little golden nutrient flecks
+        ctx.fillStyle = '#ffe270';
+        ctx.fillRect(dx + 7, dy + 8, 2, 2);
+        ctx.fillRect(dx + 22, dy + 13, 2, 2);
+        ctx.fillRect(dx + 14, dy + 24, 2, 2);
+      }
+    }
+
+    // Stepping stones path from cottage door down toward garden
+    if (assets.prop_stepping_stones) {
+      for (const pt of PATH_STONES) {
+        ctx.drawImage(assets.prop_stepping_stones, pt.x * TILE_SIZE - 2, pt.y * TILE_SIZE - 2, 36, 36);
+      }
+    }
+
+    // Perimeter picket fences along top & bottom edges
+    if (assets.prop_picket_fence) {
+      for (let x = 1; x < 14; x++) {
+        ctx.drawImage(assets.prop_picket_fence, x * TILE_SIZE - 4, (OUTDOOR_ROWS - 1) * TILE_SIZE - 12, 40, 38);
+      }
+      for (let x = 1; x < 14; x++) {
+        if (x >= COTTAGE_RECT.x && x < COTTAGE_RECT.x + COTTAGE_RECT.w) continue;
+        ctx.drawImage(assets.prop_picket_fence, x * TILE_SIZE - 4, 0, 40, 36);
+      }
+    }
+  }
+
+  function drawIndoorRoom(state, timeSec) {
+    // Cozy warm dark wood backdrop around the cottage room
+    ctx.fillStyle = '#24140b';
+    ctx.fillRect(camX, camY, VIEW_W, VIEW_H);
+
+    const wp = WALLPAPERS[state.indoorStyle.wallpaper] || WALLPAPERS.cream_wood;
+    const fl = FLOORINGS[state.indoorStyle.flooring] || FLOORINGS.honey_plank;
+    const roomW = INDOOR_COLS * TILE_SIZE;
+    const roomH = INDOOR_ROWS * TILE_SIZE;
+
+    // Outer thick timber wall frame
+    ctx.fillStyle = '#3b2213';
+    ctx.fillRect(0, 0, roomW, roomH);
+
+    // Wallpaper rows 0..1
+    for (let x = 1; x < INDOOR_COLS - 1; x++) {
+      const dx = x * TILE_SIZE;
+      ctx.fillStyle = wp.top;
+      ctx.fillRect(dx, 4, TILE_SIZE, 20);
+      ctx.fillStyle = wp.mid;
+      ctx.fillRect(dx, 24, TILE_SIZE, 24);
+      // Subtle vertical stripe / texture
+      ctx.fillStyle = wp.stripe;
+      ctx.fillRect(dx + 6, 4, 4, 44);
+      ctx.fillRect(dx + 22, 4, 4, 44);
+      // Wooden wainscot trim
+      ctx.fillStyle = wp.wainscot;
+      ctx.fillRect(dx, 46, TILE_SIZE, 18);
+      ctx.fillStyle = '#3b2213';
+      ctx.fillRect(dx, 46, TILE_SIZE, 2);
+      ctx.fillRect(dx, 62, TILE_SIZE, 2);
+    }
+
+    // Windows, wall clock & painting decorations
+    const sunset = isSunsetActive(state);
+    const drawWin = (wx) => {
+      if (assets.int_wall_window) {
+        ctx.drawImage(assets.int_wall_window, wx, 14, 30, 32);
+        if (sunset) {
+          ctx.fillStyle = 'rgba(255, 168, 76, 0.35)';
+          ctx.fillRect(wx + 5, 19, 20, 22);
+        }
+      }
+    };
+    drawWin(3 * TILE_SIZE + 1);
+    drawWin(7 * TILE_SIZE + 1);
+    if (assets.int_wall_clock) ctx.drawImage(assets.int_wall_clock, 5 * TILE_SIZE + 4, 16, 24, 24);
+    if (assets.int_painting) ctx.drawImage(assets.int_painting, 1 * TILE_SIZE + 6, 15, 28, 22);
+
+    // Customizable Flooring rows 2..8
+    for (let y = 2; y < INDOOR_ROWS - 1; y++) {
+      for (let x = 1; x < INDOOR_COLS - 1; x++) {
+        const dx = x * TILE_SIZE;
+        const dy = y * TILE_SIZE;
+        if (fl.useCabinFloor && assets.cabin_floor) {
+          // Pure wood plank tile at (col 3, row 3) = (96, 96) in cabin-floor.png (0 red carpet pixels!)
+          ctx.drawImage(assets.cabin_floor, 96, 96, 32, 32, dx, dy, TILE_SIZE, TILE_SIZE);
+        } else {
+          ctx.fillStyle = (x + y) % 2 === 0 ? fl.base : fl.alt;
+          ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+          ctx.fillStyle = fl.line;
+          ctx.fillRect(dx, dy + TILE_SIZE - 1, TILE_SIZE, 1);
+          if (fl.id === 'cottage_tile') {
+            ctx.fillRect(dx + TILE_SIZE - 1, dy, 1, TILE_SIZE);
+          } else if (fl.id === 'sakura_wood') {
+            ctx.fillRect(dx, dy + 15, TILE_SIZE, 1);
+          }
+        }
+      }
+    }
+
+    // Exit doormat & subtle doorway indicator at (5, 8)
+    const ex = INDOOR_EXIT_TILE.x * TILE_SIZE;
+    const ey = INDOOR_EXIT_TILE.y * TILE_SIZE;
+    ctx.fillStyle = '#5c331a';
+    ctx.fillRect(ex + 2, ey + 10, 28, 18);
+    ctx.fillStyle = '#c45242';
+    ctx.fillRect(ex + 4, ey + 12, 24, 14);
+    ctx.fillStyle = '#f2d394';
+    ctx.fillRect(ex + 7, ey + 15, 18, 8);
+    const pulse = Math.sin(timeSec * 4) * 0.25 + 0.7;
+    ctx.fillStyle = `rgba(255, 242, 168, ${pulse})`;
+    ctx.fillRect(ex + 12, ey + 28, 8, 4);
+  }
+
+  function drawDecorOverlay(state, activeTab, timeSec) {
+    if (activeTab !== 'decor') return;
+    const scene = state.scene;
+    const cols = scene === 'indoor' ? INDOOR_COLS : OUTDOOR_COLS;
+    const rows = scene === 'indoor' ? INDOOR_ROWS : OUTDOOR_ROWS;
+    const itemId = state.selectedFurnitureId;
+    const pulse = 0.2 + Math.sin(timeSec * 5) * 0.08;
+
+    for (let y = 1; y < rows - 1; y++) {
+      for (let x = 1; x < cols - 1; x++) {
+        const dx = x * TILE_SIZE;
+        const dy = y * TILE_SIZE;
+        const valid = isDecoratableTile(state, scene, x, y, itemId);
+        const hasFurn = getFurnitureList(state, scene).some((f) => f.x === x && f.y === y);
+        if (hasFurn) {
+          ctx.fillStyle = 'rgba(255, 212, 82, 0.28)';
+          ctx.fillRect(dx + 1, dy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+          ctx.strokeStyle = 'rgba(255, 232, 120, 0.9)';
+          ctx.lineWidth = 1;
+          ctx.strokeRect(dx + 1.5, dy + 1.5, TILE_SIZE - 3, TILE_SIZE - 3);
+        } else if (valid) {
+          ctx.fillStyle = `rgba(140, 255, 120, ${pulse})`;
+          ctx.fillRect(dx + 1, dy + 1, TILE_SIZE - 2, TILE_SIZE - 2);
+        }
+      }
+    }
+  }
+
+  function drawFarmer(player, timeSec) {
+    const img = assets.poppy;
+    if (!img) return;
+    let row = 0; // walk_s
+    let col = 0;
+    let flipX = false;
+
+    if (player.actionType === 'hoe') {
+      row = 7; // hoe-the-ground_e (9 frames)
+      col = Math.min(8, Math.floor((1 - player.actionTimer / 0.48) * 9));
+      flipX = player.facing === 'w';
+    } else if (player.path.length > 0 || player.movingByJoystick) {
+      if (player.facing === 's') row = 0;
+      else if (player.facing === 'e') row = 1;
+      else if (player.facing === 'n') row = 2;
+      else if (player.facing === 'w') row = 3;
+      col = Math.floor(player.animTime * 10) % 8;
+    } else {
+      if (player.facing === 's') {
+        row = 4;
+        col = Math.floor(timeSec * 5) % 6;
+      } else if (player.facing === 'e' || player.facing === 'w') {
+        row = 5;
+        col = Math.floor(timeSec * 5) % 6;
+        flipX = player.facing === 'w';
+      } else {
+        row = 2;
+        col = 0;
+      }
+    }
+
+    const drawSize = 54;
+    const cx = (player.wx + 0.5) * TILE_SIZE;
+    const footY = (player.wy + 0.92) * TILE_SIZE;
+
+    // Ground contact shadow
+    ctx.fillStyle = 'rgba(30, 16, 8, 0.3)';
+    ctx.beginPath();
+    ctx.ellipse(cx, footY - 2, 11, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(Math.round(cx), Math.round(footY));
+    if (flipX) ctx.scale(-1, 1);
+    ctx.drawImage(img, col * 64, row * 64, 64, 64, -drawSize / 2, -drawSize + 4, drawSize, drawSize);
+    ctx.restore();
+  }
+
+  function drawPet(pet, rt, timeSec) {
+    const sp = PET_SPECIES[pet.species];
+    if (!sp) return;
+    const sheet = assets[sp.sheet];
+    if (!sheet) return;
+
+    const isWalking = rt.state === 'walk' || rt.state === 'walk_to_spot';
+    const isHappy = rt.state === 'happy' || rt.state === 'eat';
+    const isSleep = rt.state === 'sleep';
+
+    let row = 0;
+    let col = 0;
+    if (sp.id === 'corgi') {
+      // Corgi row 0 = run_e (8), row 1 = happy-bark_e (8)
+      row = isWalking ? 0 : 1;
+      col = Math.floor(rt.animTime * (isWalking ? 9 : isHappy ? 9 : 4)) % 8;
+      if (!isWalking && !isHappy) col = col % 2; // subtle idle bounce
+    } else {
+      row = isWalking ? 1 : 0;
+      const frameCount = isWalking ? sp.walkFrames : sp.idleFrames;
+      col = Math.floor(rt.animTime * (isWalking ? 8 : 5)) % frameCount;
+    }
+
+    const cx = (rt.wx + 0.5) * TILE_SIZE;
+    const footY = (rt.wy + 0.9) * TILE_SIZE;
+    const bob = isHappy ? -Math.abs(Math.sin(rt.animTime * 11)) * 5 : isSleep ? 2 : 0;
+    const scaleY = isSleep ? 0.86 : 1;
+    const flipX = rt.dir < 0;
+
+    // Ground contact shadow
+    ctx.fillStyle = 'rgba(30, 16, 8, 0.28)';
+    ctx.beginPath();
+    ctx.ellipse(cx, footY - 2, 12, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(Math.round(cx), Math.round(footY + bob));
+    if (flipX) ctx.scale(-1, 1);
+    ctx.scale(1, scaleY);
+    const sz = sp.drawSize;
+    ctx.drawImage(sheet, col * sp.cell, row * sp.cell, sp.cell, sp.cell, -sz / 2, -sz + 4, sz, sz);
+
+    // Outfit overlay anchored identically to pet cell!
+    const outfitDef = OUTFITS[pet.outfit];
+    if (outfitDef && outfitDef.sprite && assets[outfitDef.sprite]) {
+      const oyOff = sp.id === 'cat' ? -2 : 0;
+      ctx.drawImage(assets[outfitDef.sprite], 0, 0, 64, 64, -sz / 2, -sz + 4 + oyOff, sz, sz);
+    }
+    ctx.restore();
+
+    // Emote icons (heart / Zzz)
+    if (rt.emoteType && rt.emoteTimer > 0) {
+      const eb = Math.sin(timeSec * 8) * 2;
+      drawHeartPixel(cx, footY - sp.drawSize + eb - 2, 2);
+    } else if (isSleep && Math.floor(timeSec * 1.6) % 2 === 0) {
+      ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#2b160c';
+      ctx.fillText('Z', Math.round(cx + 12), Math.round(footY - 28));
+      ctx.fillStyle = '#fff5d0';
+      ctx.fillText('Z', Math.round(cx + 11), Math.round(footY - 29));
+    }
+  }
+
+  function drawCrop(soil, timeSec) {
+    if (!soil.cropId) return;
+    const def = CROPS[soil.cropId];
+    if (!def) return;
+    const stage = getCropStage(soil);
+    const cx = (soil.x + 0.5) * TILE_SIZE;
+    const baseY = (soil.y + 0.92) * TILE_SIZE;
+
+    if (stage === 0) {
+      // Freshly planted seeds
+      ctx.fillStyle = '#e8c488';
+      ctx.fillRect(cx - 6, baseY - 14, 3, 3);
+      ctx.fillRect(cx + 3, baseY - 10, 3, 3);
+      ctx.fillRect(cx - 2, baseY - 7, 3, 3);
+    } else if (stage === 1 && assets.crop_seedling) {
+      ctx.drawImage(assets.crop_seedling, cx - 10, baseY - 20, 20, 20);
+    } else if (stage === 2 && assets.crop_seedling) {
+      const sway = Math.round(Math.sin(timeSec * 2.5 + soil.x) * 1);
+      ctx.drawImage(assets.crop_seedling, cx - 14 + sway, baseY - 28, 28, 28);
+      ctx.fillStyle = def.color;
+      ctx.fillRect(cx - 3 + sway, baseY - 21, 6, 5);
+    } else if (stage === 3) {
+      const img = assets[def.sprite];
+      const bob = Math.round(Math.sin(timeSec * 4.5 + soil.x + soil.y) * 1.2);
+      if (img) {
+        ctx.drawImage(img, cx - 17, baseY - 34 + bob, 34, 34);
+      }
+      // Sparkling harvest star bubble
+      if (isCropReady(soil)) {
+        const spY = baseY - 40 + Math.round(Math.sin(timeSec * 6 + soil.x) * 2);
+        ctx.fillStyle = '#3b2213';
+        ctx.fillRect(cx - 1, spY - 5, 3, 11);
+        ctx.fillRect(cx - 5, spY - 1, 11, 3);
+        ctx.fillStyle = '#ffe55c';
+        ctx.fillRect(cx, spY - 4, 1, 9);
+        ctx.fillRect(cx - 4, spY, 9, 1);
+      }
+    }
+  }
+
+  function drawSceneEntities(state, player, petRuntimes, timeSec, sunset) {
+    const drawList = [];
+    const scene = state.scene;
+
+    // 1. Floor-layer furniture (rugs, pet bed, pet bowl, picnic blanket, lily pond) drawn FIRST
+    if (scene === 'outdoor') {
+      for (const sp of OUTDOOR_STATIC_PROPS) {
+        if (sp.layer !== 'floor') continue;
+        const img = assets[sp.sprite];
+        if (img) {
+          ctx.drawImage(img, sp.x * TILE_SIZE - (sp.w - TILE_SIZE) / 2, sp.y * TILE_SIZE - (sp.h - TILE_SIZE) / 2, sp.w, sp.h);
+        }
+      }
+    }
+    for (const f of getFurnitureList(state, scene)) {
+      const def = FURNITURE[f.itemId];
+      if (!def || def.layer !== 'floor') continue;
+      const img = assets[def.sprite];
+      if (!img) continue;
+      const dx = f.x * TILE_SIZE + (TILE_SIZE - def.w) / 2;
+      const dy = f.y * TILE_SIZE + (TILE_SIZE - def.h) / 2;
+      ctx.drawImage(img, Math.round(dx), Math.round(dy), def.w, def.h);
+    }
+
+    // 2. Entity-layer items sorted by bottom Y coordinate
+    if (scene === 'outdoor') {
+      // Cottage (128x128 anchored at 6..9, 1..4)
+      if (assets.cottage) {
+        drawList.push({
+          sortY: (COTTAGE_RECT.y + COTTAGE_RECT.h) * TILE_SIZE,
+          draw: () => {
+            const cx = COTTAGE_RECT.x * TILE_SIZE;
+            const cy = COTTAGE_RECT.y * TILE_SIZE;
+            ctx.fillStyle = 'rgba(28, 16, 8, 0.25)';
+            ctx.beginPath();
+            ctx.ellipse(cx + 64, cy + 122, 56, 10, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.drawImage(assets.cottage, cx, cy, 128, 128);
+            if (sunset) {
+              ctx.fillStyle = 'rgba(255, 214, 96, 0.35)';
+              ctx.fillRect(cx + 22, cy + 84, 18, 16);
+              ctx.fillRect(cx + 88, cy + 84, 18, 16);
+            }
+          },
+        });
+      }
+
+      // Trees
+      for (const t of OUTDOOR_TREES) {
+        const img = assets[t.sprite];
+        if (!img) continue;
+        drawList.push({
+          sortY: (t.y + 0.9) * TILE_SIZE,
+          draw: () => {
+            const cx = (t.x + 0.5) * TILE_SIZE;
+            const baseY = (t.y + 0.95) * TILE_SIZE;
+            const sway = Math.round(Math.sin(timeSec * 1.4 + t.x) * 0.6);
+            ctx.fillStyle = 'rgba(28, 16, 8, 0.22)';
+            ctx.beginPath();
+            ctx.ellipse(cx, baseY - 2, 26, 9, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.drawImage(img, Math.round(cx - 46 + sway), Math.round(baseY - 88), 92, 92);
+          },
+        });
+      }
+
+      // Static props (entity layer)
+      for (const sp of OUTDOOR_STATIC_PROPS) {
+        if (sp.layer === 'floor') continue;
+        const img = assets[sp.sprite];
+        if (!img) continue;
+        drawList.push({
+          sortY: (sp.y + 0.9) * TILE_SIZE,
+          draw: () => {
+            ctx.drawImage(img, Math.round(sp.x * TILE_SIZE + (TILE_SIZE - sp.w) / 2), Math.round((sp.y + 0.98) * TILE_SIZE - sp.h), sp.w, sp.h);
+          },
+        });
+      }
+
+      // Water well
+      if (assets.prop_stone_well) {
+        drawList.push({
+          sortY: (WELL_TILE.y + 0.92) * TILE_SIZE,
+          draw: () => {
+            ctx.drawImage(assets.prop_stone_well, WELL_TILE.x * TILE_SIZE - 10, WELL_TILE.y * TILE_SIZE - 18, 52, 52);
+          },
+        });
+      }
+
+      // Shipping bin
+      if (assets.prop_honey_crate) {
+        drawList.push({
+          sortY: (SHIPPING_BIN_TILE.y + 0.92) * TILE_SIZE,
+          draw: () => {
+            ctx.drawImage(assets.prop_honey_crate, SHIPPING_BIN_TILE.x * TILE_SIZE - 8, SHIPPING_BIN_TILE.y * TILE_SIZE - 10, 48, 44);
+          },
+        });
+      }
+
+      // Clearable weeds / pebbles
+      for (const w of Object.values(state.weeds)) {
+        const key = w.kind === 'pebbles' ? 'detail_pebbles' : w.kind === 'clover' ? 'detail_clover' : w.kind === 'daisy' ? 'detail_daisy' : 'grass_tuft';
+        const img = assets[key];
+        if (!img) continue;
+        drawList.push({
+          sortY: (w.y + 0.8) * TILE_SIZE,
+          draw: () => {
+            ctx.drawImage(img, w.x * TILE_SIZE + 4, w.y * TILE_SIZE + 2, 24, 24);
+          },
+        });
+      }
+
+      // Crops
+      for (const soil of Object.values(state.soil)) {
+        if (!soil.cropId) continue;
+        drawList.push({
+          sortY: (soil.y + 0.85) * TILE_SIZE,
+          draw: () => drawCrop(soil, timeSec),
+        });
+      }
+    }
+
+    // Placed entity-layer furniture (both scenes!)
+    for (const f of getFurnitureList(state, scene)) {
+      const def = FURNITURE[f.itemId];
+      if (!def || def.layer === 'floor') continue;
+      drawList.push({
+        sortY: (f.y + 0.9) * TILE_SIZE,
+        draw: () => {
+          const cx = (f.x + 0.5) * TILE_SIZE;
+          const baseY = (f.y + 0.95) * TILE_SIZE;
+          if (def.isSprinkler && assets.prop_sprinkler_sheet) {
+            const col = Math.floor(timeSec * 8) % 8;
+            ctx.drawImage(assets.prop_sprinkler_sheet, col * 64, 0, 64, 64, cx - 22, baseY - 36, 44, 44);
+            return;
+          }
+          const img = assets[def.sprite];
+          if (!img) return;
+          ctx.fillStyle = 'rgba(28, 16, 8, 0.2)';
+          ctx.beginPath();
+          ctx.ellipse(cx, baseY - 2, def.w * 0.36, 5, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.drawImage(img, Math.round(cx - def.w / 2), Math.round(baseY - def.h), def.w, def.h);
+
+          // Warm glow for fireplace & floor lamp
+          if (def.isWarmGlow) {
+            const flicker = 0.9 + Math.sin(timeSec * 8 + f.x) * 0.1;
+            const r = (sunset ? 52 : 36) * flicker;
+            const grad = ctx.createRadialGradient(cx, baseY - def.h * 0.45, 4, cx, baseY - def.h * 0.45, r);
+            grad.addColorStop(0, sunset ? 'rgba(255, 200, 96, 0.42)' : 'rgba(255, 210, 110, 0.22)');
+            grad.addColorStop(1, 'rgba(255, 160, 48, 0)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(cx - r, baseY - def.h * 0.45 - r, r * 2, r * 2);
+          }
+        },
+      });
+    }
+
+    // Farmer
+    drawList.push({
+      sortY: (player.wy + 0.94) * TILE_SIZE,
+      draw: () => drawFarmer(player, timeSec),
+    });
+
+    // Pets
+    for (const pet of state.pets) {
+      const rt = petRuntimes.get(pet.id);
+      if (!rt) continue;
+      drawList.push({
+        sortY: (rt.wy + 0.93) * TILE_SIZE,
+        draw: () => drawPet(pet, rt, timeSec),
+      });
+    }
+
+    drawList.sort((a, b) => a.sortY - b.sortY);
+    for (const item of drawList) item.draw();
+  }
+
+  function drawWorldEffects(scene, sunset) {
+    if (scene === 'outdoor') {
+      // Chimney smoke puffs
+      for (const s of smoke) {
+        const a = Math.max(0, 1 - s.life / s.maxLife) * 0.52;
+        ctx.fillStyle = `rgba(250, 245, 236, ${a.toFixed(2)})`;
+        const r = 3 + (s.life / s.maxLife) * 6;
+        ctx.fillRect(Math.round(s.x - r / 2), Math.round(s.y - r / 2), Math.round(r), Math.round(r));
+      }
+      // Ambient butterflies
+      for (const b of butterflies) {
+        const img = assets[b.sprite];
+        if (!img) continue;
+        const flap = 0.7 + Math.abs(Math.sin(b.phase)) * 0.4;
+        ctx.drawImage(img, Math.round(b.x), Math.round(b.y), Math.round(14 * flap), 14);
+      }
+    }
+
+    if (tapReticle) {
+      const a = Math.max(0, tapReticle.life / 0.45);
+      ctx.strokeStyle = `rgba(255, 244, 178, ${a.toFixed(2)})`;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(tapReticle.x * TILE_SIZE + 2, tapReticle.y * TILE_SIZE + 2, TILE_SIZE - 4, TILE_SIZE - 4);
+    }
+
+    // Particles
+    for (const p of particles) {
+      const a = Math.max(0, 1 - p.life / p.maxLife);
+      ctx.globalAlpha = a;
+      if (p.kind === 'heart') {
+        drawHeartPixel(p.x, p.y, 1);
+      } else {
+        ctx.fillStyle = p.color;
+        ctx.fillRect(Math.round(p.x), Math.round(p.y), 4, 4);
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // Floating pixel feedback text
+    ctx.font = 'bold 12px monospace';
+    ctx.textAlign = 'center';
+    for (const ft of floatingTexts) {
+      const a = Math.max(0, 1 - ft.life / ft.maxLife);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = '#2b160c';
+      ctx.fillText(ft.text, Math.round(ft.x) + 1, Math.round(ft.y) + 1);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, Math.round(ft.x), Math.round(ft.y));
+    }
+    ctx.globalAlpha = 1;
+
+    // Warm sunset atmosphere
+    if (sunset) {
+      ctx.fillStyle = scene === 'indoor' ? 'rgba(210, 108, 48, 0.14)' : 'rgba(235, 118, 44, 0.18)';
+      ctx.fillRect(camX, camY, VIEW_W, VIEW_H);
+    }
+  }
+
+  function render(state, player, petRuntimes, activeTab, timeSec, dt) {
+    ctx.imageSmoothingEnabled = false;
+    updateEffects(dt, state.scene);
+
+    // Smooth camera tracking
+    const target = computeCameraTarget(player, state.scene);
+    if (!camInitialized) {
+      camX = target.x;
+      camY = target.y;
+      camInitialized = true;
+    } else {
+      const lerp = 1 - Math.exp(-8 * Math.min(dt, 0.08));
+      camX += (target.x - camX) * lerp;
+      camY += (target.y - camY) * lerp;
+    }
+
+    const sunset = isSunsetActive(state);
+
+    ctx.fillStyle = '#24140b';
+    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+
+    ctx.save();
+    ctx.translate(-Math.round(camX), -Math.round(camY));
+
+    if (state.scene === 'outdoor') {
+      drawOutdoorGround(state, timeSec);
+    } else {
+      drawIndoorRoom(state, timeSec);
+    }
+    drawDecorOverlay(state, activeTab, timeSec);
+    drawSceneEntities(state, player, petRuntimes, timeSec, sunset);
+    drawWorldEffects(state.scene, sunset);
+
+    ctx.restore();
+
+    if (fadeAlpha > 0.01) {
+      ctx.fillStyle = `rgba(22, 12, 8, ${fadeAlpha.toFixed(3)})`;
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    }
+  }
+
+  return {
+    render,
+    snapCamera,
+    setFade,
+    setTapReticle,
+    spawnParticle,
+    spawnFloatingText,
+    clientToTile,
+  };
+}
