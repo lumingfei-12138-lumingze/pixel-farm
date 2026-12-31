@@ -219,15 +219,16 @@ body {
   border-radius: 10px;
   background: rgba(246, 224, 179, 0.94);
   color: var(--ink);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
-  padding: 4px 10px;
+  padding: 4px 7px;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .joy-toggle {
-  padding: 4px 8px;
+  padding: 4px 7px;
 }
 
 .joy-toggle.active {
@@ -1077,4 +1078,63 @@ body {
 .fishing-hold-btn.holding {
   background: linear-gradient(180deg, #74c254, #4e9234);
   transform: scale(0.98);
+}
+
+/* v14: Town World Map & NPC Dialogue */
+.map-pill {
+  background: rgba(232, 246, 255, 0.95);
+  border-color: #2c5b7c;
+}
+
+.world-map-diagram {
+  display: grid;
+  grid-template-columns: 1fr 1fr 0.45fr;
+  grid-template-rows: 1fr 1fr;
+  gap: 5px;
+  background: #4e2d18;
+  border: 2.5px solid var(--wood-dark);
+  border-radius: 10px;
+  padding: 6px;
+}
+
+.wm-zone {
+  border: 2px solid var(--wood-dark);
+  border-radius: 8px;
+  padding: 8px 6px;
+  text-align: center;
+  color: var(--ink);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+}
+
+.wm-zone.current {
+  box-shadow: 0 0 0 2.5px #fff59d;
+  border-color: #d94358;
+}
+
+.wm-zone small {
+  font-size: 9.5px;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.wm-harbor {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+}
+
+.npc-dialogue-box {
+  background: #fff7e2;
+  border: 2px solid var(--wood-dark);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--ink);
 }

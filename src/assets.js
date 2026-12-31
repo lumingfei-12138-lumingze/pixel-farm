@@ -19,9 +19,24 @@ export const IMAGE_MANIFEST = {
 
   // Buildings & trees
   cottage: './assets/honeybell/buildings/beehive-cottage.png',
+  bldg_red_barn: './assets/honeybell/buildings/red-barn.png',
+  bldg_windmill: './assets/honeybell/buildings/windmill.png',
+  bldg_greenhouse: './assets/honeybell/buildings/greenhouse.png',
+  bldg_boathouse: './assets/honeybell/buildings/boathouse.png',
+  bldg_lighthouse: './assets/honeybell/buildings/lighthouse.png',
+  bldg_smithy_roof: './assets/town/smithy-roof.png',
+  bldg_camp_tent: './assets/town/camp-tent.png',
   tree_oak: './assets/honeybell/buildings/oak-tree.png',
   tree_cherry: './assets/honeybell/buildings/cherry-tree.png',
   tree_apple: './assets/honeybell/buildings/apple-tree.png',
+  tree_pine: './assets/town/pine-tree.png',
+
+  // Town NPCs & animated campfire
+  npc_barnaby: './assets/honeybell/npc-barnaby.png',
+  npc_borin: './assets/town/npc-borin.png',
+  npc_mirelle: './assets/town/npc-mirelle.png',
+  npc_kestrel: './assets/town/npc-kestrel.png',
+  prop_campfire: './assets/town/campfire.png',
 
   // Outdoor props & static decor
   prop_garden_bench: './assets/honeybell/props/garden-bench.png',
@@ -45,6 +60,23 @@ export const IMAGE_MANIFEST = {
   prop_signpost: './assets/honeybell/props/signpost.png',
   pip_hen: './assets/honeybell/pip-hen.png',
   sailboat: './assets/honeybell/sailboat.png',
+  prop_beach_umbrella: './assets/honeybell/props/beach-umbrella.png',
+  prop_beehive_yellow: './assets/honeybell/props/beehive-yellow.png',
+  prop_beehive_pink: './assets/honeybell/props/beehive-pink.png',
+  prop_beehive_blue: './assets/honeybell/props/beehive-blue.png',
+  prop_hay_bales: './assets/honeybell/props/hay-bales.png',
+  prop_log_pile: './assets/honeybell/props/log-pile.png',
+  prop_rowing_boat: './assets/honeybell/props/rowing-boat.png',
+  prop_sea_buoy: './assets/honeybell/props/sea-buoy.png',
+  prop_beach_rock: './assets/honeybell/props/beach-rock.png',
+  prop_lantern_post: './assets/town/lantern-post.png',
+  prop_log_bench: './assets/town/log-bench.png',
+  prop_mossy_boulder: './assets/town/mossy-boulder.png',
+  prop_cooking_pot: './assets/town/cooking-pot.png',
+  prop_anvil: './assets/town/anvil.png',
+  prop_chopping_stump: './assets/town/chopping-stump.png',
+  prop_glowing_mushrooms: './assets/town/glowing-mushrooms.png',
+  detail_crab: './assets/honeybell/crops/crab.png',
 
   // Crops & tiny details
   crop_seedling: './assets/honeybell/crops/seedling.png',

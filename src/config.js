@@ -1,4 +1,4 @@
-export const APP_VERSION = 13;
+export const APP_VERSION = 14;
 
 export const TILE_SIZE = 32;
 export const VIEW_COLS = 9;
@@ -8,8 +8,8 @@ export const VIEW_H = VIEW_ROWS * TILE_SIZE; // 416
 export const WIDE_VIEW_W = 384; // 12 cols wide (exact 288/416 aspect ratio)
 export const WIDE_VIEW_H = 555; // ~17.3 rows tall
 
-export const OUTDOOR_COLS = 34;
-export const OUTDOOR_ROWS = 34;
+export const OUTDOOR_COLS = 60;
+export const OUTDOOR_ROWS = 52;
 export const INDOOR_COLS = 15;
 export const INDOOR_ROWS = 12;
 
@@ -154,12 +154,13 @@ export const FISH_SPECIES = {
 };
 export const FISH_ORDER = ['sardine', 'sea_bass', 'clownfish', 'tuna', 'gold_koi'];
 
-// Beach foraging items
+// Beach & Forest foraging items
 export const FORAGE_ITEMS = {
   seashell: { id: 'seashell', name: '贝壳', sellPrice: 18, staminaGain: 10, sprite: 'detail_seashell', color: '#f5d9c6' },
   starfish: { id: 'starfish', name: '海星', sellPrice: 28, staminaGain: 12, sprite: 'detail_starfish', color: '#f58c6c' },
+  forest_mushroom: { id: 'forest_mushroom', name: '荧光蘑菇', sellPrice: 34, staminaGain: 24, sprite: 'prop_glowing_mushrooms', color: '#78e6b8' },
 };
-export const FORAGE_ORDER = ['seashell', 'starfish'];
+export const FORAGE_ORDER = ['seashell', 'starfish', 'forest_mushroom'];
 
 // Artisan & animal products
 export const ARTISAN_ITEMS = {
@@ -198,6 +199,75 @@ export function getItemInfo(itemId) {
 
 export const PIP_SHEET = { cell: 32, cols: 8, frames: 8 };
 export const BOAT_SHEET = { cell: 128, cols: 8, frames: 8 };
+export const CAMPFIRE_SHEET = { cell: 64, cols: 8, frames: 8 };
+
+// Interactive Town NPCs (verified PNG IHDR dimensions)
+export const TOWN_NPCS = [
+  {
+    id: 'barnaby',
+    name: '林爷爷',
+    role: '蜂蜜养蜂人',
+    x: 30,
+    y: 24,
+    sheet: 'npc_barnaby',
+    cellW: 96,
+    cellH: 64,
+    row: 0,
+    frames: 9,
+    drawW: 66,
+    drawH: 44,
+    greeting: '早安呀孩子！闻闻这股花蜜香，我刚泡好热蜂蜜茶，快喝一口补补体力！',
+    perkLabel: '喝热蜂蜜茶 (+20⚡ 每日1次)',
+  },
+  {
+    id: 'borin',
+    name: '老周',
+    role: '小镇铁匠',
+    x: 44,
+    y: 8,
+    sheet: 'npc_borin',
+    cellW: 64,
+    cellH: 64,
+    row: 0,
+    frames: 9,
+    drawW: 52,
+    drawH: 52,
+    greeting: '叮叮当当！欢迎来小镇广场工坊，背包里的收成我都能按市价直接收！',
+    perkLabel: '打开背包 / 立即售卖',
+  },
+  {
+    id: 'mirelle',
+    name: '米蕾',
+    role: '森林草药巫师',
+    x: 28,
+    y: 39,
+    sheet: 'npc_mirelle',
+    cellW: 96,
+    cellH: 96,
+    row: 0,
+    frames: 9,
+    drawW: 64,
+    drawH: 64,
+    greeting: '咕嘟咕嘟…森林深处的荧光蘑菇可都是宝贝。拿一袋秘制魔力肥料带回农场吧！',
+    perkLabel: '领取秘制肥料 (+1袋 每日1次)',
+  },
+  {
+    id: 'kestrel',
+    name: '小豆',
+    role: '森林探险家',
+    x: 39,
+    y: 41,
+    sheet: 'npc_kestrel',
+    cellW: 64,
+    cellH: 64,
+    row: 4,
+    frames: 6,
+    drawW: 50,
+    drawH: 50,
+    greeting: '松林里的篝火超暖和！往东走能去金色海滨和灯塔，栈桥尽头还能钓到稀有的锦鲤王哦！',
+    perkLabel: '打开每日村民订单',
+  },
+];
 
 // Furniture catalog across Outdoor and Indoor scenes
 export const FURNITURE = {
@@ -652,12 +722,13 @@ export const MAX_PETS = 2;
 export const COOP_COST = 120;
 export const FISH_STAMINA = 3;
 export const BARREL_BREW_SECONDS = 25;
-export const BEACH_MAX_ITEMS = 6;
-export const PLAYER_WALK_SPEED = 4.8;
-export const PLAYER_JOY_SPEED = 4.3;
+export const BEACH_MAX_ITEMS = 10;
+export const FOREST_MAX_ITEMS = 5;
+export const PLAYER_WALK_SPEED = 5.4;
+export const PLAYER_JOY_SPEED = 4.8;
 
 export const CREDITS_LIST = [
-  { name: 'Honeybell Seaside Farm & Christmas Village (CC0)', desc: '草帽农夫、Blob47 耕地/海边、栈桥帆船、鸡舍母鸡、公告牌、作物贝壳与木纹 UI' },
+  { name: 'Honeybell Seaside Farm、Christmas Village & Emberforge Outpost (CC0)', desc: '草帽农夫、Blob47 耕地/海边、风车/谷仓/花房/船屋/灯塔/铁匠铺、森林帐篷篝火、4位小镇村民、鸡舍与木纹 UI' },
   { name: 'RPG Pixel Pack (CC0 美术)', desc: '室内床、沙发、书架、壁炉、地毯、灯具、绿植、果酱木桶与门窗家具' },
   { name: '金毛 & 宠物家具定制素材', desc: '金毛巡回犬精灵表、猫爬架、藤编宠物窝、双格食水盆、配饰与小鱼/鸡蛋图标' },
 ];

@@ -20,13 +20,17 @@ import {
   FEED_COST,
   ADOPT_SECOND_PET_COST,
   COOP_COST,
+  TOWN_NPCS,
   CREDITS_LIST,
 } from './config.js';
 import {
   WELL_TILE,
+  TOWN_WELL_TILE,
   SHIPPING_BIN_TILE,
   SIGNPOST_TILE,
   FISH_SPOT_TILE,
+  DISTRICTS,
+  getDistrictAt,
   isPierTile,
   isWaterTile,
   INDOOR_EXIT_TILE,
@@ -60,6 +64,8 @@ import {
   sellHarvestedCropNow,
   getShippingEstimate,
   pickupBeachItem,
+  pickupForestItem,
+  claimNpcDailyPerk,
   canFulfillOrder,
   completeDailyOrder,
   startFishingCast,
@@ -137,7 +143,9 @@ syncPetRuntimes();
 let activeTab = 'farm'; // 'farm' | 'decor' | 'pet' | 'bag'
 let decorSubTab = 'furn'; // 'furn' | 'wall' | 'floor'
 let seedPickerOpen = false;
-let modalMode = null; // null | 'bag' | 'orders' | 'fishing' | 'sleep_confirm' | 'morning'
+let modalMode = null; // null | 'bag' | 'orders' | 'fishing' | 'world_map' | 'npc' | 'sleep_confirm' | 'morning'
+let activeNpc = null;
+let currentDistrictId = getDistrictAt(player.wx, player.wy).id;
 let lastMorningReport = null;
 let resetArmed = false;
 let sceneTransitioning = false;
@@ -157,6 +165,7 @@ const elWater = document.getElementById('hud-water');
 const elBtnSound = document.getElementById('btn-sound');
 const elBtnScene = document.getElementById('btn-scene-switch');
 const elBtnOrders = document.getElementById('btn-orders');
+const elBtnMap = document.getElementById('btn-map');
 const elBtnZoom = document.getElementById('btn-zoom');
 const elBtnJoy = document.getElementById('btn-joy-toggle');
 const elJoy = document.getElementById('virtual-joy');
@@ -224,6 +233,14 @@ function updateHud() {
     const readyOrder = (state.dailyOrders || []).some((o) => canFulfillOrder(state, o));
     elBtnOrders.classList.toggle('has-ready', readyOrder);
     elBtnOrders.textContent = readyOrder ? '📋 交付!' : '📋 订单';
+  }
+  if (elBtnMap) {
+    if (state.scene === 'indoor') {
+      elBtnMap.textContent = '🗺️ 地图';
+    } else {
+      const dist = getDistrictAt(player.wx, player.wy);
+      elBtnMap.textContent = `🗺️ ${dist.name.slice(-2)}`;
+    }
   }
   if (elBtnZoom) {
     const isWide = state.wideView !== false;
@@ -634,6 +651,90 @@ function renderModal() {
   elModalPanel.classList.toggle('hidden', !show);
   if (!show) return;
 
+  if (modalMode === 'world_map') {
+    const cur = getDistrictAt(player.wx, player.wy);
+    const zoneBtn = (d, extraClass = '') => {
+      const isHere = state.scene === 'outdoor' && cur.id === d.id;
+      return `<button type="button" class="wm-zone ${extraClass} ${isHere ? 'current' : ''}" data-tp="${d.id}" style="background:${d.color}">
+        <span>${d.icon} ${d.name}</span>
+        <small>${isHere ? '你在这里' : '点此直达'}</small>
+      </button>`;
+    };
+    elModalPanel.innerHTML = `
+      <div class="modal-head">
+        <h3>🗺️ 星露海滨小镇地图（60×52）</h3>
+        <button type="button" class="close-btn" id="m-close">✕</button>
+      </div>
+      <div class="world-map-diagram">
+        ${zoneBtn(DISTRICTS[0])}
+        ${zoneBtn(DISTRICTS[1])}
+        ${zoneBtn(DISTRICTS[4], 'wm-harbor')}
+        ${zoneBtn(DISTRICTS[2])}
+        ${zoneBtn(DISTRICTS[3])}
+      </div>
+      <div style="font-size:11.5px;color:#6e4526;line-height:1.55">
+        ${DISTRICTS.map((d) => `<div><strong>${d.icon} ${d.name}</strong>：${d.desc}</div>`).join('')}
+      </div>
+    `;
+    elModalPanel.querySelector('#m-close').addEventListener('click', closeModal);
+    elModalPanel.querySelectorAll('[data-tp]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const target = DISTRICTS.find((d) => d.id === b.dataset.tp);
+        if (target) fastTravelToDistrict(target);
+      });
+    });
+    return;
+  }
+
+  if (modalMode === 'npc' && activeNpc) {
+    const npc = activeNpc;
+    const claimed = state.npcPerkDays && state.npcPerkDays[npc.id] === state.day;
+    const isDaily = npc.id === 'barnaby' || npc.id === 'mirelle';
+    elModalPanel.innerHTML = `
+      <div class="modal-head">
+        <h3>💬 ${npc.name} · ${npc.role}</h3>
+        <button type="button" class="close-btn" id="m-close">✕</button>
+      </div>
+      <div class="npc-dialogue-box">“${npc.greeting}”</div>
+      <div class="pet-actions">
+        <button type="button" class="btn green" id="btn-npc-perk" ${isDaily && claimed ? 'disabled' : ''}>
+          ${isDaily && claimed ? '今日已领取，明天再来吧' : npc.perkLabel}
+        </button>
+      </div>
+    `;
+    elModalPanel.querySelector('#m-close').addEventListener('click', closeModal);
+    elModalPanel.querySelector('#btn-npc-perk').addEventListener('click', () => {
+      if (npc.id === 'borin') {
+        modalMode = 'bag';
+        activeNpc = null;
+        renderModal();
+        return;
+      }
+      if (npc.id === 'kestrel') {
+        modalMode = 'orders';
+        activeNpc = null;
+        renderModal();
+        return;
+      }
+      const res = claimNpcDailyPerk(state, npc.id, Date.now());
+      if (res.ok) {
+        audio.play('morning');
+        if (res.kind === 'stamina') {
+          showToast(`喝了林爷爷的热蜂蜜茶，恢复 +${res.gain}⚡！`);
+        } else if (res.kind === 'fertilizer') {
+          showToast(`米蕾送了你 ${res.count} 袋秘制魔力肥料！`);
+        }
+        persist();
+        updateHud();
+        renderFarmTray();
+        renderModal();
+      } else {
+        showToast('今天已经领过啦，睡一觉明天再来~');
+      }
+    });
+    return;
+  }
+
   if (modalMode === 'fishing' && fishingGame) {
     const f = fishingGame.fish;
     elModalPanel.innerHTML = `
@@ -794,6 +895,7 @@ function renderModal() {
         ${r.readyBarrels > 0 ? `<div>🍯 果酱木桶已酿好：<strong>${r.readyBarrels}</strong> 桶</div>` : ''}
         ${r.newEggs > 0 ? `<div>🥚 鸡舍新产土鸡蛋：<strong>${r.newEggs}</strong> 枚</div>` : ''}
         ${r.newBeachItems > 0 ? `<div>🐚 沙滩冲上贝壳/海星：<strong>${r.newBeachItems}</strong> 个</div>` : ''}
+        ${r.newForestItems > 0 ? `<div>🍄 翠松森林长出荧光蘑菇：<strong>${r.newForestItems}</strong> 朵</div>` : ''}
         ${r.petGiftAvailable ? `<div>🎁 <strong>毛孩子给你准备了晨间礼物！</strong>去「📋 订单」领取</div>` : ''}
         <div>💰 出货箱结算：<strong>${r.shippedCount}</strong> 件 → <strong>+${r.totalCoins}G</strong>（含加成 +${r.bonusCoins}G）</div>
       </div>
@@ -1000,9 +1102,60 @@ function renderModal() {
 function closeModal() {
   modalMode = null;
   fishingGame = null;
+  activeNpc = null;
   resetArmed = false;
   renderModal();
   if (activeTab === 'bag') setTab('farm');
+}
+
+function fastTravelToDistrict(district) {
+  if (!district || sceneTransitioning) return;
+  closeModal();
+  sceneTransitioning = true;
+  audio.play('door');
+  let progress = 0;
+  let moved = false;
+  const step = () => {
+    progress += 0.16;
+    if (!moved && progress >= 1) {
+      moved = true;
+      if (state.scene !== 'outdoor') {
+        switchScene(state, 'outdoor');
+      }
+      state.playerTile = { x: district.spawn.x, y: district.spawn.y };
+      player.wx = district.spawn.x;
+      player.wy = district.spawn.y;
+      player.path = [];
+      player.pendingAction = null;
+      player.facing = 's';
+      currentDistrictId = district.id;
+      // Bring pets along near player!
+      state.pets.forEach((p, idx) => {
+        const rt = petRuntimes.get(p.id);
+        if (rt) {
+          rt.scene = 'outdoor';
+          rt.wx = district.spawn.x + (idx === 0 ? -1 : 1);
+          rt.wy = district.spawn.y;
+          rt.path = [];
+          rt.state = 'idle';
+        }
+      });
+      renderer.snapCamera(player, state.scene);
+      persist();
+      updateHud();
+      updateHint();
+      showToast(`已传送至【${district.icon} ${district.name}】`);
+    }
+    const alpha = !moved ? Math.min(1, progress) : Math.max(0, 2 - progress);
+    renderer.setFade(alpha);
+    if (progress < 2) {
+      requestAnimationFrame(step);
+    } else {
+      renderer.setFade(0);
+      sceneTransitioning = false;
+    }
+  };
+  requestAnimationFrame(step);
 }
 
 function setTab(tab) {
@@ -1195,6 +1348,28 @@ function executePendingAction(act) {
     }
     return;
   }
+  if (act.type === 'pickup_forest') {
+    const r = pickupForestItem(state, act.x, act.y, now);
+    if (r.ok) {
+      audio.play('harvest');
+      renderer.spawnParticle(r.item.color, wx, wy, 7, 'dot');
+      renderer.spawnFloatingText(`+${r.item.name}`, wx, wy - 8, '#a6ffe0');
+      showToast(`采到【${r.item.name}】(${r.item.sellPrice}G)，已放入背包！`);
+      persist();
+      updateHud();
+    }
+    return;
+  }
+  if (act.type === 'talk_npc') {
+    const npc = TOWN_NPCS.find((n) => n.id === act.npcId);
+    if (npc) {
+      audio.play('click');
+      activeNpc = npc;
+      modalMode = 'npc';
+      renderModal();
+    }
+    return;
+  }
   if (act.type === 'pickup_egg') {
     const r = pickupCoopEgg(state, act.x, act.y, now);
     if (r.ok) {
@@ -1384,6 +1559,13 @@ function executePendingAction(act) {
 function handleCanvasTap(ev) {
   audio.unlock();
   if (sceneTransitioning || modalMode) return;
+  // Tapping the corner mini-map opens the interactive Town World Map & Fast Travel!
+  if (renderer.isPointInMiniMap(ev.clientX, ev.clientY, state.scene)) {
+    audio.play('click');
+    modalMode = 'world_map';
+    renderModal();
+    return;
+  }
   const hit = renderer.clientToTile(ev.clientX, ev.clientY, state.scene);
   if (!hit) return;
   renderer.setTapReticle(hit.x, hit.y);
@@ -1449,8 +1631,26 @@ function handleCanvasTap(ev) {
       if (imm) executePendingAction(imm);
       return;
     }
-    if (hit.x === WELL_TILE.x && hit.y === WELL_TILE.y) {
-      const imm = setPlayerDestination(player, state, WELL_TILE.x, WELL_TILE.y, { type: 'refill', x: WELL_TILE.x, y: WELL_TILE.y }, true);
+    if (
+      (hit.x === WELL_TILE.x && hit.y === WELL_TILE.y) ||
+      (hit.x === TOWN_WELL_TILE.x && hit.y === TOWN_WELL_TILE.y)
+    ) {
+      const imm = setPlayerDestination(player, state, hit.x, hit.y, { type: 'refill', x: hit.x, y: hit.y }, true);
+      if (imm) executePendingAction(imm);
+      return;
+    }
+    // Talk to interactive Town NPCs (generous 1-tile hitbox around NPC)
+    const tappedNpc = TOWN_NPCS.find(
+      (n) => Math.abs(hit.x - n.x) <= 1 && hit.y >= n.y - 1 && hit.y <= n.y
+    );
+    if (tappedNpc) {
+      const imm = setPlayerDestination(player, state, tappedNpc.x, tappedNpc.y, { type: 'talk_npc', npcId: tappedNpc.id, x: tappedNpc.x, y: tappedNpc.y }, true);
+      if (imm) executePendingAction(imm);
+      return;
+    }
+    // Pickup glowing forest mushrooms
+    if ((state.forestItems || []).some((it) => it.x === hit.x && it.y === hit.y)) {
+      const imm = setPlayerDestination(player, state, hit.x, hit.y, { type: 'pickup_forest', x: hit.x, y: hit.y }, true);
       if (imm) executePendingAction(imm);
       return;
     }
@@ -1547,6 +1747,15 @@ if (elBtnOrders) {
     audio.unlock();
     audio.play('click');
     modalMode = 'orders';
+    renderModal();
+  });
+}
+
+if (elBtnMap) {
+  elBtnMap.addEventListener('click', () => {
+    audio.unlock();
+    audio.play('click');
+    modalMode = 'world_map';
     renderModal();
   });
 }
@@ -1706,6 +1915,14 @@ function loop(rafNow) {
   } else if (!sceneTransitioning && !modalMode) {
     const arrivedAction = updatePlayerRuntime(player, state, dt, state.joystickEnabled ? joyVec : null);
     if (arrivedAction) executePendingAction(arrivedAction);
+    if (state.scene === 'outdoor') {
+      const dist = getDistrictAt(player.wx, player.wy);
+      if (dist.id !== currentDistrictId) {
+        currentDistrictId = dist.id;
+        updateHud();
+        showToast(`进入【${dist.icon} ${dist.name}】`);
+      }
+    }
   }
 
   for (const pet of state.pets) {

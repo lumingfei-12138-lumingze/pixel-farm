@@ -41,6 +41,7 @@ import {
   FISH_STAMINA,
   BARREL_BREW_SECONDS,
   BEACH_MAX_ITEMS,
+  FOREST_MAX_ITEMS,
   SAVE_VERSION,
 } from './config.js';
 import {
@@ -55,6 +56,7 @@ import {
   COOP_EGG_TILES,
   SAND_START_X,
   BEACH_SPAWN_ROWS,
+  FOREST_SPAWN_SPOTS,
   isOutdoorFixedSolid,
   isFarmableMeadowTile,
   isIndoorWallOrBorder,
@@ -161,14 +163,32 @@ export function generateDailyOrders(day = 1, rng = Math.random) {
 export function spawnBeachItems(state, rng = Math.random) {
   if (!Array.isArray(state.beachItems)) state.beachItems = [];
   let added = 0;
-  const maxAdd = Math.min(2, BEACH_MAX_ITEMS - state.beachItems.length);
+  const maxAdd = Math.min(3, BEACH_MAX_ITEMS - state.beachItems.length);
   if (maxAdd <= 0) return 0;
   const freeRows = BEACH_SPAWN_ROWS.filter((row) => !state.beachItems.some((it) => it.y === row));
   for (let i = 0; i < maxAdd && freeRows.length > 0; i++) {
     const rIdx = Math.floor(rng() * freeRows.length);
     const y = freeRows.splice(rIdx, 1)[0];
-    const itemId = rng() < 0.6 ? 'seashell' : 'starfish';
-    state.beachItems.push({ x: SAND_START_X + 1, y, itemId });
+    const itemId = rng() < 0.58 ? 'seashell' : 'starfish';
+    const beachCol = rng() < 0.5 ? SAND_START_X + 1 : SAND_START_X + 2;
+    state.beachItems.push({ x: beachCol, y, itemId });
+    added++;
+  }
+  return added;
+}
+
+export function spawnForestItems(state, rng = Math.random) {
+  if (!Array.isArray(state.forestItems)) state.forestItems = [];
+  let added = 0;
+  const maxAdd = Math.min(2, FOREST_MAX_ITEMS - state.forestItems.length);
+  if (maxAdd <= 0) return 0;
+  const freeSpots = FOREST_SPAWN_SPOTS.filter(
+    (sp) => !state.forestItems.some((it) => it.x === sp.x && it.y === sp.y)
+  );
+  for (let i = 0; i < maxAdd && freeSpots.length > 0; i++) {
+    const idx = Math.floor(rng() * freeSpots.length);
+    const sp = freeSpots.splice(idx, 1)[0];
+    state.forestItems.push({ x: sp.x, y: sp.y, itemId: 'forest_mushroom' });
     added++;
   }
   return added;
@@ -212,10 +232,17 @@ export function createInitialState(now = Date.now()) {
     hasCoop: false,
     coopEggs: [], // [{ x, y }]
     beachItems: [
-      { x: SAND_START_X + 1, y: 8, itemId: 'seashell' },
-      { x: SAND_START_X + 1, y: 18, itemId: 'starfish' },
-      { x: SAND_START_X + 1, y: 25, itemId: 'seashell' },
+      { x: SAND_START_X + 1, y: 9, itemId: 'seashell' },
+      { x: SAND_START_X + 2, y: 19, itemId: 'starfish' },
+      { x: SAND_START_X + 1, y: 30, itemId: 'seashell' },
+      { x: SAND_START_X + 2, y: 42, itemId: 'starfish' },
     ],
+    forestItems: [
+      { x: 27, y: 31, itemId: 'forest_mushroom' },
+      { x: 29, y: 43, itemId: 'forest_mushroom' },
+      { x: 42, y: 32, itemId: 'forest_mushroom' },
+    ],
+    npcPerkDays: {}, // { barnaby: day, mirelle: day }
     dailyOrders: [
       { id: 'ord_1_1', villager: '阿梅', itemId: 'carrot', qty: 1, rewardCoins: 58, rewardStamina: 15, done: false },
       { id: 'ord_1_2', villager: '老周', itemId: 'seashell', qty: 1, rewardCoins: 47, rewardStamina: 15, done: false },
@@ -633,6 +660,38 @@ export function pickupBeachItem(state, x, y, now = Date.now()) {
   return { ok: true, item: info };
 }
 
+export function pickupForestItem(state, x, y, now = Date.now()) {
+  if (!Array.isArray(state.forestItems)) return { ok: false, reason: 'empty' };
+  const idx = state.forestItems.findIndex((it) => it.x === x && it.y === y);
+  if (idx === -1) return { ok: false, reason: 'empty' };
+  const [picked] = state.forestItems.splice(idx, 1);
+  const info = FORAGE_ITEMS[picked.itemId] || getItemInfo(picked.itemId);
+  if (!info) return { ok: false, reason: 'invalid' };
+  const k = bagKey(picked.itemId, 'normal');
+  state.harvestBag[k] = (state.harvestBag[k] || 0) + 1;
+  recordCollection(state, picked.itemId);
+  state.savedAt = now;
+  return { ok: true, item: info };
+}
+
+export function claimNpcDailyPerk(state, npcId, now = Date.now()) {
+  if (!state.npcPerkDays || typeof state.npcPerkDays !== 'object') state.npcPerkDays = {};
+  if (state.npcPerkDays[npcId] === state.day) return { ok: false, reason: 'already_claimed' };
+  if (npcId === 'barnaby') {
+    state.npcPerkDays.barnaby = state.day;
+    state.stamina = Math.min(state.maxStamina, state.stamina + 20);
+    state.savedAt = now;
+    return { ok: true, kind: 'stamina', gain: 20 };
+  }
+  if (npcId === 'mirelle') {
+    state.npcPerkDays.mirelle = state.day;
+    state.fertilizer += 1;
+    state.savedAt = now;
+    return { ok: true, kind: 'fertilizer', count: 1 };
+  }
+  return { ok: false, reason: 'none' };
+}
+
 export function canFulfillOrder(state, order) {
   if (!order || order.done) return false;
   return getBagTotalForItem(state, order.itemId) >= order.qty;
@@ -838,9 +897,10 @@ export function sleepUntilMorning(state, now = Date.now(), rng = Math.random) {
     }
   }
 
-  // Refresh villager daily orders & beach foraging
+  // Refresh villager daily orders, beach foraging & forest mushrooms
   state.dailyOrders = generateDailyOrders(state.day, rng);
   const newBeachItems = spawnBeachItems(state, rng);
+  const newForestItems = spawnForestItems(state, rng);
 
   // Daily chicken coop eggs (up to 2)
   let newEggs = 0;
@@ -884,6 +944,7 @@ export function sleepUntilMorning(state, now = Date.now(), rng = Math.random) {
     sprinklerWatered,
     readyBarrels,
     newBeachItems,
+    newForestItems,
     newEggs,
     petGiftAvailable,
   };

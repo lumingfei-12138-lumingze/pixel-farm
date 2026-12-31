@@ -16,6 +16,8 @@ import {
   POPPY_SHEET,
   PIP_SHEET,
   BOAT_SHEET,
+  CAMPFIRE_SHEET,
+  TOWN_NPCS,
   PET_SPECIES,
 } from './config.js';
 import {
@@ -24,6 +26,9 @@ import {
   SHIPPING_BIN_TILE,
   SIGNPOST_TILE,
   COOP_TILE,
+  TOWN_WELL_TILE,
+  CAMPFIRE_TILE,
+  TOWN_BUILDINGS,
   SAND_START_X,
   WATER_START_X,
   FARM_BOUNDS,
@@ -35,6 +40,7 @@ import {
   INDOOR_EXIT_TILE,
   isWaterTile,
   isSandTile,
+  isTownRoadTile,
   isFarmableMeadowTile,
   computeBlob47Mask,
   blob47MaskToIndex,
@@ -356,6 +362,30 @@ export function createRenderer(canvas, assets) {
           ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
         }
 
+        // Cobblestone Town Plaza & Avenues
+        if (isTownRoadTile(x, y)) {
+          ctx.fillStyle = '#c9b38d';
+          ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+          // Warm staggered stone pavers
+          const alt = (x + y) % 2 === 0;
+          ctx.fillStyle = alt ? '#e0cca5' : '#d5be96';
+          ctx.fillRect(dx + 1, dy + 1, 14, 13);
+          ctx.fillRect(dx + 17, dy + 1, 14, 13);
+          ctx.fillStyle = alt ? '#d5be96' : '#e0cca5';
+          ctx.fillRect(dx + 1, dy + 17, 10, 13);
+          ctx.fillRect(dx + 13, dy + 17, 18, 13);
+          // Crisp highlight & mortar flecks
+          ctx.fillStyle = '#efe0be';
+          ctx.fillRect(dx + 2, dy + 2, 11, 2);
+          ctx.fillRect(dx + 18, dy + 2, 11, 2);
+          ctx.fillRect(dx + 14, dy + 18, 14, 2);
+          ctx.fillStyle = '#9c8360';
+          ctx.fillRect(dx, dy + 15, TILE_SIZE, 1);
+          ctx.fillRect(dx + 15, dy, 1, 15);
+          ctx.fillRect(dx + 11, dy + 16, 1, 16);
+          continue;
+        }
+
         // Tiny scattered clovers / wildflowers on empty meadow tiles
         const soil = getSoilAt(state, x, y);
         if (!soil && y >= 2 && y < OUTDOOR_ROWS - 1 && x >= 1 && x < SAND_START_X) {
@@ -413,13 +443,14 @@ export function createRenderer(canvas, assets) {
       }
     }
 
-    // Extended wooden fishing pier bridging beach (27,14) out into ocean (28..29,14)
-    // Crop bottom planks region (y=80..128) of 128x128 pier.png so there is zero empty offset
+    // Extended 4-tile wooden fishing pier bridging beach (52,14) out into ocean (53..55,14)
     if (assets.prop_pier) {
+      const pierX0 = PIER_TILES[0].x;
       const pierY = PIER_TILES[0].y;
       const py = Math.round(pierY * TILE_SIZE - 4);
-      ctx.drawImage(assets.prop_pier, 0, 80, 128, 48, Math.round(26.7 * TILE_SIZE), py, 64, 38);
-      ctx.drawImage(assets.prop_pier, 0, 80, 128, 48, Math.round(28.3 * TILE_SIZE), py, 64, 38);
+      ctx.drawImage(assets.prop_pier, 0, 80, 128, 48, Math.round((pierX0 - 0.3) * TILE_SIZE), py, 56, 38);
+      ctx.drawImage(assets.prop_pier, 0, 80, 128, 48, Math.round((pierX0 + 1.2) * TILE_SIZE), py, 56, 38);
+      ctx.drawImage(assets.prop_pier, 0, 80, 128, 48, Math.round((pierX0 + 2.7) * TILE_SIZE), py, 56, 38);
     }
 
     // Rocking seaside sailboats moored offshore
@@ -850,9 +881,15 @@ export function createRenderer(canvas, assets) {
     const scene = state.scene;
 
     // 1. Floor-layer furniture (rugs, pet bed, pet bowl, picnic blanket, lily pond) drawn FIRST
+    const vx0 = Math.floor(camX / TILE_SIZE) - 4;
+    const vx1 = Math.ceil((camX + viewW) / TILE_SIZE) + 4;
+    const vy0 = Math.floor(camY / TILE_SIZE) - 5;
+    const vy1 = Math.ceil((camY + viewH) / TILE_SIZE) + 5;
+
     if (scene === 'outdoor') {
       for (const sp of OUTDOOR_STATIC_PROPS) {
         if (sp.layer !== 'floor') continue;
+        if (sp.x < vx0 || sp.x > vx1 || sp.y < vy0 || sp.y > vy1) continue;
         const img = assets[sp.sprite];
         if (img) {
           ctx.drawImage(img, sp.x * TILE_SIZE - (sp.w - TILE_SIZE) / 2, sp.y * TILE_SIZE - (sp.h - TILE_SIZE) / 2, sp.w, sp.h);
@@ -862,6 +899,7 @@ export function createRenderer(canvas, assets) {
     for (const f of getFurnitureList(state, scene)) {
       const def = FURNITURE[f.itemId];
       if (!def || def.layer !== 'floor') continue;
+      if (scene === 'outdoor' && (f.x < vx0 || f.x > vx1 || f.y < vy0 || f.y > vy1)) continue;
       const img = assets[def.sprite];
       if (!img) continue;
       const dx = f.x * TILE_SIZE + (TILE_SIZE - def.w) / 2;
@@ -869,10 +907,10 @@ export function createRenderer(canvas, assets) {
       ctx.drawImage(img, Math.round(dx), Math.round(dy), def.w, def.h);
     }
 
-    // 2. Entity-layer items sorted by bottom Y coordinate
+    // 2. Entity-layer items sorted by bottom Y coordinate (culled for 60fps on 60x52 town!)
     if (scene === 'outdoor') {
-      // Cottage (128x128 anchored at 6..9, 1..4)
-      if (assets.cottage) {
+      // Player Cottage (128x128 anchored at 6..9, 1..4)
+      if (assets.cottage && COTTAGE_RECT.x + COTTAGE_RECT.w >= vx0 && COTTAGE_RECT.x <= vx1 && COTTAGE_RECT.y + COTTAGE_RECT.h >= vy0 && COTTAGE_RECT.y <= vy1) {
         drawList.push({
           sortY: (COTTAGE_RECT.y + COTTAGE_RECT.h) * TILE_SIZE,
           draw: () => {
@@ -892,8 +930,41 @@ export function createRenderer(canvas, assets) {
         });
       }
 
-      // Trees
+      // Grand Town & World Landmarks (Barn, Greenhouse, Windmill, Smithy, Houses, Lighthouse, Boathouse, Camp Tent)
+      for (const b of TOWN_BUILDINGS) {
+        if (b.x + b.w < vx0 || b.x > vx1 || b.y + b.h < vy0 || b.y > vy1) continue;
+        const img = assets[b.sprite];
+        if (!img) continue;
+        const drawW = b.drawW || b.w * TILE_SIZE;
+        const drawH = b.drawH || 128;
+        const bx = b.x * TILE_SIZE + (b.w * TILE_SIZE - drawW) / 2;
+        const bottomY = (b.y + b.h) * TILE_SIZE + (b.offsetY || 0);
+        drawList.push({
+          sortY: (b.y + b.h) * TILE_SIZE - (b.id === 'smithy' ? 18 : 0),
+          draw: () => {
+            ctx.fillStyle = 'rgba(28, 16, 8, 0.22)';
+            ctx.beginPath();
+            ctx.ellipse(bx + drawW / 2, bottomY - 6, drawW * 0.42, 10, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.drawImage(img, Math.round(bx), Math.round(bottomY - drawH), drawW, drawH);
+            // Glowing beacon halo on Seaside Lighthouse
+            if (b.id === 'lighthouse') {
+              const pulse = 0.26 + Math.sin(timeSec * 3.2) * 0.14;
+              const gx = bx + drawW / 2;
+              const gy = bottomY - drawH + 28;
+              const grad = ctx.createRadialGradient(gx, gy, 4, gx, gy, 48);
+              grad.addColorStop(0, `rgba(255, 236, 140, ${pulse.toFixed(2)})`);
+              grad.addColorStop(1, 'rgba(255, 220, 100, 0)');
+              ctx.fillStyle = grad;
+              ctx.fillRect(gx - 48, gy - 48, 96, 96);
+            }
+          },
+        });
+      }
+
+      // Trees (culled)
       for (const t of OUTDOOR_TREES) {
+        if (t.x < vx0 || t.x > vx1 || t.y < vy0 || t.y > vy1) continue;
         const img = assets[t.sprite];
         if (!img) continue;
         drawList.push({
@@ -911,25 +982,113 @@ export function createRenderer(canvas, assets) {
         });
       }
 
-      // Static props (entity layer)
+      // Static props (entity layer, culled)
       for (const sp of OUTDOOR_STATIC_PROPS) {
         if (sp.layer === 'floor') continue;
+        if (sp.x < vx0 || sp.x > vx1 || sp.y < vy0 || sp.y > vy1) continue;
         const img = assets[sp.sprite];
         if (!img) continue;
         drawList.push({
           sortY: (sp.y + 0.9) * TILE_SIZE,
           draw: () => {
-            ctx.drawImage(img, Math.round(sp.x * TILE_SIZE + (TILE_SIZE - sp.w) / 2), Math.round((sp.y + 0.98) * TILE_SIZE - sp.h), sp.w, sp.h);
+            const px = Math.round(sp.x * TILE_SIZE + (TILE_SIZE - sp.w) / 2);
+            const py = Math.round((sp.y + 0.98) * TILE_SIZE - sp.h);
+            ctx.drawImage(img, px, py, sp.w, sp.h);
+            if (sp.isWarmGlow) {
+              const gx = (sp.x + 0.5) * TILE_SIZE;
+              const gy = py + 12;
+              const r = sunset ? 44 : 26;
+              const grad = ctx.createRadialGradient(gx, gy, 3, gx, gy, r);
+              grad.addColorStop(0, sunset ? 'rgba(255, 212, 110, 0.48)' : 'rgba(255, 224, 140, 0.22)');
+              grad.addColorStop(1, 'rgba(255, 180, 64, 0)');
+              ctx.fillStyle = grad;
+              ctx.fillRect(gx - r, gy - r, r * 2, r * 2);
+            }
           },
         });
       }
 
-      // Water well
+      // Farm water well + Town Plaza central stone fountain well
       if (assets.prop_stone_well) {
+        for (const wt of [WELL_TILE, TOWN_WELL_TILE]) {
+          if (wt.x < vx0 || wt.x > vx1 || wt.y < vy0 || wt.y > vy1) continue;
+          drawList.push({
+            sortY: (wt.y + 0.92) * TILE_SIZE,
+            draw: () => {
+              ctx.drawImage(assets.prop_stone_well, wt.x * TILE_SIZE - 10, wt.y * TILE_SIZE - 18, 52, 52);
+            },
+          });
+        }
+      }
+
+      // Animated crackling Pine Forest Campfire
+      if (assets.prop_campfire && CAMPFIRE_TILE.x >= vx0 && CAMPFIRE_TILE.x <= vx1 && CAMPFIRE_TILE.y >= vy0 && CAMPFIRE_TILE.y <= vy1) {
         drawList.push({
-          sortY: (WELL_TILE.y + 0.92) * TILE_SIZE,
+          sortY: (CAMPFIRE_TILE.y + 0.9) * TILE_SIZE,
           draw: () => {
-            ctx.drawImage(assets.prop_stone_well, WELL_TILE.x * TILE_SIZE - 10, WELL_TILE.y * TILE_SIZE - 18, 52, 52);
+            const col = Math.floor(timeSec * 8) % CAMPFIRE_SHEET.frames;
+            const cx = (CAMPFIRE_TILE.x + 0.5) * TILE_SIZE;
+            const cy = (CAMPFIRE_TILE.y + 0.95) * TILE_SIZE;
+            const r = 46 + Math.sin(timeSec * 9) * 4;
+            const grad = ctx.createRadialGradient(cx, cy - 16, 4, cx, cy - 16, r);
+            grad.addColorStop(0, 'rgba(255, 178, 72, 0.45)');
+            grad.addColorStop(1, 'rgba(255, 120, 32, 0)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(cx - r, cy - 16 - r, r * 2, r * 2);
+            ctx.drawImage(assets.prop_campfire, col * CAMPFIRE_SHEET.cell, 0, CAMPFIRE_SHEET.cell, CAMPFIRE_SHEET.cell, Math.round(cx - 24), Math.round(cy - 44), 48, 48);
+          },
+        });
+      }
+
+      // Interactive Animated Town NPCs (with cozy nameplates!)
+      for (const npc of TOWN_NPCS) {
+        if (npc.x < vx0 || npc.x > vx1 || npc.y < vy0 || npc.y > vy1) continue;
+        const img = assets[npc.sheet];
+        if (!img) continue;
+        drawList.push({
+          sortY: (npc.y + 0.94) * TILE_SIZE,
+          draw: () => {
+            const cx = (npc.x + 0.5) * TILE_SIZE;
+            const footY = (npc.y + 0.94) * TILE_SIZE;
+            const col = Math.floor(timeSec * 5 + npc.x) % npc.frames;
+            ctx.fillStyle = 'rgba(28, 16, 8, 0.28)';
+            ctx.beginPath();
+            ctx.ellipse(cx, footY - 2, 13, 5, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.drawImage(
+              img,
+              col * npc.cellW,
+              npc.row * npc.cellH,
+              npc.cellW,
+              npc.cellH,
+              Math.round(cx - npc.drawW / 2),
+              Math.round(footY - npc.drawH + 4),
+              npc.drawW,
+              npc.drawH
+            );
+            // Crisp floating villager nameplate pill
+            const tagY = Math.round(footY - npc.drawH - 2);
+            ctx.font = 'bold 9px sans-serif';
+            ctx.textAlign = 'center';
+            const tw = ctx.measureText(npc.name).width + 8;
+            ctx.fillStyle = 'rgba(59, 34, 19, 0.82)';
+            ctx.fillRect(Math.round(cx - tw / 2), tagY - 10, Math.round(tw), 13);
+            ctx.fillStyle = '#fff5d6';
+            ctx.fillText(npc.name, Math.round(cx), tagY);
+          },
+        });
+      }
+
+      // Glowing Forest Mushrooms (foraging)
+      for (const it of state.forestItems || []) {
+        if (it.x < vx0 || it.x > vx1 || it.y < vy0 || it.y > vy1) continue;
+        const img = assets.prop_glowing_mushrooms;
+        if (!img) continue;
+        drawList.push({
+          sortY: (it.y + 0.85) * TILE_SIZE,
+          draw: () => {
+            const bob = Math.sin(timeSec * 4.5 + it.x) * 1.4;
+            ctx.drawImage(img, it.x * TILE_SIZE + 4, Math.round(it.y * TILE_SIZE + 2 + bob), 24, 24);
           },
         });
       }
@@ -1250,29 +1409,71 @@ export function createRenderer(canvas, assets) {
     }
   }
 
-  function drawMiniMap(state, player, petRuntimes, timeSec) {
-    if (state.scene !== 'outdoor') return;
-    const cell = viewW >= WIDE_VIEW_W ? 2 : 1.6;
+  function getMiniMapRect() {
+    const cell = viewW >= WIDE_VIEW_W ? 1.35 : 1.1;
     const mw = Math.round(OUTDOOR_COLS * cell);
     const mh = Math.round(OUTDOOR_ROWS * cell);
-    const mx = viewW - mw - 7;
-    const my = viewH - mh - 28;
+    return {
+      cell,
+      mx: viewW - mw - 7,
+      my: viewH - mh - 28,
+      mw,
+      mh,
+    };
+  }
+
+  function isPointInMiniMap(clientX, clientY, scene) {
+    if (scene !== 'outdoor') return false;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+    const vx = ((clientX - rect.left) / rect.width) * viewW;
+    const vy = ((clientY - rect.top) / rect.height) * viewH;
+    const { mx, my, mw, mh } = getMiniMapRect();
+    return vx >= mx - 4 && vx <= mx + mw + 4 && vy >= my - 4 && vy <= my + mh + 4;
+  }
+
+  function drawMiniMap(state, player, petRuntimes, timeSec) {
+    if (state.scene !== 'outdoor') return;
+    const { cell, mx, my, mw, mh } = getMiniMapRect();
 
     ctx.save();
-    ctx.globalAlpha = 0.86;
+    ctx.globalAlpha = 0.88;
     // Frame
     ctx.fillStyle = '#3b2213';
     ctx.fillRect(mx - 2, my - 2, mw + 4, mh + 4);
     ctx.fillStyle = '#e8b76e';
     ctx.fillRect(mx - 1, my - 1, mw + 2, mh + 2);
 
-    // Meadow, golden sand strip, turquoise sea
-    ctx.fillStyle = '#6db342';
-    ctx.fillRect(mx, my, Math.round(SAND_START_X * cell), mh);
+    // Base biomes: Farm, Town, Cherry Park, Pine Forest, Beach & Ocean
+    const splitX = Math.round(25 * cell);
+    const splitY = Math.round(26 * cell);
+    const sandX = Math.round(SAND_START_X * cell);
+    const seaX = Math.round(WATER_START_X * cell);
+    // NW Farm
+    ctx.fillStyle = '#75bc48';
+    ctx.fillRect(mx, my, splitX, splitY);
+    // NE Town meadow
+    ctx.fillStyle = '#82c456';
+    ctx.fillRect(mx + splitX, my, sandX - splitX, splitY);
+    // SW Cherry Park
+    ctx.fillStyle = '#70b350';
+    ctx.fillRect(mx, my + splitY, splitX, mh - splitY);
+    // SE Pine Forest
+    ctx.fillStyle = '#478548';
+    ctx.fillRect(mx + splitX, my + splitY, sandX - splitX, mh - splitY);
+    // Golden Beach & Turquoise Sea
     ctx.fillStyle = '#efd28f';
-    ctx.fillRect(mx + Math.round(SAND_START_X * cell), my, Math.round((WATER_START_X - SAND_START_X) * cell), mh);
+    ctx.fillRect(mx + sandX, my, seaX - sandX, mh);
     ctx.fillStyle = '#38bcc7';
-    ctx.fillRect(mx + Math.round(WATER_START_X * cell), my, mw - Math.round(WATER_START_X * cell), mh);
+    ctx.fillRect(mx + seaX, my, mw - seaX, mh);
+
+    // Cobblestone Town Plaza & Avenues
+    ctx.fillStyle = '#dfcca4';
+    ctx.fillRect(mx + Math.round(32 * cell), my + Math.round(11 * cell), Math.round(11 * cell), Math.round(8 * cell));
+    ctx.fillRect(mx + Math.round(24 * cell), my + Math.round(14 * cell), Math.round(26 * cell), Math.max(2, Math.round(2 * cell)));
+    ctx.fillRect(mx + Math.round(36 * cell), my + Math.round(8 * cell), Math.max(2, Math.round(2 * cell)), Math.round(29 * cell));
+    ctx.fillRect(mx + Math.round(12 * cell), my + Math.round(14 * cell), Math.max(2, Math.round(2 * cell)), Math.round(22 * cell));
+    ctx.fillRect(mx + Math.round(12 * cell), my + Math.round(34 * cell), Math.round(26 * cell), Math.max(2, Math.round(2 * cell)));
 
     // Tilled soil patches
     ctx.fillStyle = '#8b5126';
@@ -1280,7 +1481,7 @@ export function createRenderer(canvas, assets) {
       ctx.fillRect(mx + Math.round(s.x * cell), my + Math.round(s.y * cell), Math.max(2, Math.ceil(cell)), Math.max(2, Math.ceil(cell)));
     }
 
-    // Cottage & fishing pier
+    // Player cottage & all Town Buildings
     ctx.fillStyle = '#f2a83b';
     ctx.fillRect(
       mx + Math.round(COTTAGE_RECT.x * cell),
@@ -1288,6 +1489,17 @@ export function createRenderer(canvas, assets) {
       Math.round(COTTAGE_RECT.w * cell),
       Math.round(COTTAGE_RECT.h * cell)
     );
+    ctx.fillStyle = '#d96b43';
+    for (const b of TOWN_BUILDINGS) {
+      ctx.fillRect(
+        mx + Math.round(b.x * cell),
+        my + Math.round(b.y * cell),
+        Math.max(3, Math.round(b.w * cell)),
+        Math.max(3, Math.round(b.h * cell))
+      );
+    }
+
+    // Fishing pier
     ctx.fillStyle = '#b5743c';
     ctx.fillRect(
       mx + Math.round(PIER_TILES[0].x * cell),
@@ -1380,5 +1592,6 @@ export function createRenderer(canvas, assets) {
     spawnParticle,
     spawnFloatingText,
     clientToTile,
+    isPointInMiniMap,
   };
 }

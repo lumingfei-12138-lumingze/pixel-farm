@@ -173,13 +173,36 @@ export function validateAndSanitizeState(raw, now = Date.now()) {
   const beachItems = Array.isArray(raw.beachItems)
     ? raw.beachItems
         .filter((it) => it && typeof it === 'object' && getItemInfo(it.itemId))
+        .slice(0, 10)
+        .map((it) => {
+          const yRaw = Math.floor(clamp(it.y, 4, OUTDOOR_ROWS - 3, 9));
+          // Keep pier row (y=14) clear so shells/starfish never sit on pier planks
+          const ySafe = yRaw === 14 ? 17 : yRaw;
+          return {
+            x: it.x >= SAND_START_X + 1 && it.x <= SAND_START_X + 2 ? Math.floor(it.x) : SAND_START_X + 1,
+            y: ySafe,
+            itemId: it.itemId,
+          };
+        })
+    : base.beachItems;
+
+  const forestItems = Array.isArray(raw.forestItems)
+    ? raw.forestItems
+        .filter((it) => it && typeof it === 'object' && getItemInfo(it.itemId))
         .slice(0, 8)
         .map((it) => ({
-          x: SAND_START_X + 1,
-          y: Math.floor(clamp(it.y, 4, OUTDOOR_ROWS - 3, 8)),
+          x: Math.floor(clamp(it.x, 2, SAND_START_X - 2, 27)),
+          y: Math.floor(clamp(it.y, 26, OUTDOOR_ROWS - 3, 31)),
           itemId: it.itemId,
         }))
-    : base.beachItems;
+    : base.forestItems;
+
+  const npcPerkDays = {};
+  if (raw.npcPerkDays && typeof raw.npcPerkDays === 'object' && !Array.isArray(raw.npcPerkDays)) {
+    for (const [k, v] of Object.entries(raw.npcPerkDays)) {
+      npcPerkDays[k] = Math.floor(clamp(v, 0, 99999, 0));
+    }
+  }
 
   const dailyOrders = Array.isArray(raw.dailyOrders) && raw.dailyOrders.length > 0
     ? raw.dailyOrders
@@ -244,6 +267,8 @@ export function validateAndSanitizeState(raw, now = Date.now()) {
     hasCoop,
     coopEggs,
     beachItems,
+    forestItems,
+    npcPerkDays,
     dailyOrders,
     barrelJobs,
     collection,
