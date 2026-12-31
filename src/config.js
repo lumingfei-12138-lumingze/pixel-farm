@@ -1,15 +1,17 @@
-export const APP_VERSION = 12;
+export const APP_VERSION = 13;
 
 export const TILE_SIZE = 32;
 export const VIEW_COLS = 9;
 export const VIEW_ROWS = 13;
-export const VIEW_W = VIEW_COLS * TILE_SIZE; // 288
+export const VIEW_W = VIEW_COLS * TILE_SIZE; // 288 (close-up)
 export const VIEW_H = VIEW_ROWS * TILE_SIZE; // 416
+export const WIDE_VIEW_W = 384; // 12 cols wide (exact 288/416 aspect ratio)
+export const WIDE_VIEW_H = 555; // ~17.3 rows tall
 
-export const OUTDOOR_COLS = 18;
-export const OUTDOOR_ROWS = 20;
-export const INDOOR_COLS = 11;
-export const INDOOR_ROWS = 10;
+export const OUTDOOR_COLS = 34;
+export const OUTDOOR_ROWS = 34;
+export const INDOOR_COLS = 15;
+export const INDOOR_ROWS = 12;
 
 export const SAVE_VERSION = 2;
 export const SAVE_KEY = 'stardew_pocket_v2';
@@ -650,7 +652,9 @@ export const MAX_PETS = 2;
 export const COOP_COST = 120;
 export const FISH_STAMINA = 3;
 export const BARREL_BREW_SECONDS = 25;
-export const BEACH_MAX_ITEMS = 4;
+export const BEACH_MAX_ITEMS = 6;
+export const PLAYER_WALK_SPEED = 4.8;
+export const PLAYER_JOY_SPEED = 4.3;
 
 export const CREDITS_LIST = [
   { name: 'Honeybell Seaside Farm & Christmas Village (CC0)', desc: '草帽农夫、Blob47 耕地/海边、栈桥帆船、鸡舍母鸡、公告牌、作物贝壳与木纹 UI' },

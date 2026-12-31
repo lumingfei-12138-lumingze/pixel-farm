@@ -1,4 +1,4 @@
-import { FURNITURE } from './config.js';
+import { FURNITURE, PLAYER_WALK_SPEED, PLAYER_JOY_SPEED } from './config.js';
 import { getMapSize } from './maps.js';
 import { getFurnitureList, isWalkable } from './state.js';
 import { findPath } from './pathfinding.js';
@@ -60,7 +60,7 @@ export function updatePlayerRuntime(player, state, dt, joystickVec = null) {
     player.path = [];
     player.pendingAction = null;
     player.movingByJoystick = true;
-    const speed = 3.6;
+    const speed = PLAYER_JOY_SPEED;
     const nx = player.wx + joystickVec.x * speed * cdt;
     const ny = player.wy + joystickVec.y * speed * cdt;
 
@@ -83,7 +83,7 @@ export function updatePlayerRuntime(player, state, dt, joystickVec = null) {
   player.movingByJoystick = false;
 
   if (player.path.length > 0) {
-    const speed = 4.0;
+    const speed = PLAYER_WALK_SPEED;
     let remaining = speed * cdt;
 
     while (remaining > 0 && player.path.length > 0) {

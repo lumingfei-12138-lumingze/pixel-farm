@@ -16,7 +16,7 @@
     <link rel="apple-touch-icon" href="./icons/icon-180.png" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
     <title>星露小院 · 像素农场</title>
-    <link rel="stylesheet" href="./styles.css?v=12" />
+    <link rel="stylesheet" href="./styles.css?v=13" />
   </head>
   <body>
     <div id="app">
@@ -51,7 +51,10 @@
               <button type="button" class="scene-pill" id="btn-scene-switch">🏠 进屋</button>
               <button type="button" class="scene-pill orders-pill" id="btn-orders">📋 订单</button>
             </div>
-            <button type="button" class="joy-toggle" id="btn-joy-toggle" aria-label="开关虚拟摇杆">🕹️</button>
+            <div class="stage-top-right">
+              <button type="button" class="joy-toggle" id="btn-zoom" aria-label="切换广角或近景视野">🔍 广角</button>
+              <button type="button" class="joy-toggle" id="btn-joy-toggle" aria-label="开关虚拟摇杆">🕹️</button>
+            </div>
           </div>
 
           <!-- Optional thumb virtual joystick (bottom-left) -->
@@ -96,6 +99,6 @@
       <section id="modal-panel" class="modal-panel hidden" role="dialog" aria-modal="true"></section>
     </div>
 
-    <script type="module" src="./src/main.js?v=12"></script>
+    <script type="module" src="./src/main.js?v=13"></script>
   </body>
 </html>

@@ -199,7 +199,8 @@ body {
   z-index: 8;
 }
 
-.stage-top-left {
+.stage-top-left,
+.stage-top-right {
   display: flex;
   align-items: center;
   gap: 5px;

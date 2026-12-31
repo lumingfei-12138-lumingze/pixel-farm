@@ -2,6 +2,8 @@ import {
   TILE_SIZE,
   VIEW_W,
   VIEW_H,
+  WIDE_VIEW_W,
+  WIDE_VIEW_H,
   OUTDOOR_COLS,
   OUTDOOR_ROWS,
   INDOOR_COLS,
@@ -22,7 +24,11 @@ import {
   SHIPPING_BIN_TILE,
   SIGNPOST_TILE,
   COOP_TILE,
-  BOAT_TILE,
+  SAND_START_X,
+  WATER_START_X,
+  FARM_BOUNDS,
+  PIER_TILES,
+  BOAT_TILES,
   OUTDOOR_TREES,
   OUTDOOR_STATIC_PROPS,
   PATH_STONES,
@@ -62,8 +68,10 @@ export function isSunsetActive(state) {
 
 export function createRenderer(canvas, assets) {
   const ctx = canvas.getContext('2d', { alpha: false });
-  canvas.width = VIEW_W;
-  canvas.height = VIEW_H;
+  let viewW = WIDE_VIEW_W;
+  let viewH = WIDE_VIEW_H;
+  canvas.width = viewW;
+  canvas.height = viewH;
 
   let camX = 0;
   let camY = 0;
@@ -76,20 +84,38 @@ export function createRenderer(canvas, assets) {
   const smoke = [];
   let smokeTimer = 0;
 
-  // Ambient butterflies outdoors
+  // Ambient butterflies roaming across the expanded meadow & south orchard
   const butterflies = [
     { x: 180, y: 290, vx: 12, vy: 5, sprite: 'butterfly_blue', phase: 0 },
-    { x: 340, y: 360, vx: -10, vy: 7, sprite: 'butterfly_orange', phase: 2.1 },
-    { x: 250, y: 460, vx: 9, vy: -6, sprite: 'butterfly_blue', phase: 4.3 },
+    { x: 420, y: 360, vx: -10, vy: 7, sprite: 'butterfly_orange', phase: 2.1 },
+    { x: 250, y: 580, vx: 9, vy: -6, sprite: 'butterfly_blue', phase: 4.3 },
+    { x: 640, y: 420, vx: -11, vy: 6, sprite: 'butterfly_orange', phase: 1.2 },
+    { x: 520, y: 780, vx: 10, vy: -7, sprite: 'butterfly_blue', phase: 3.4 },
+    { x: 300, y: 880, vx: 11, vy: 5, sprite: 'butterfly_orange', phase: 5.1 },
   ];
 
   // Lightweight rain streaks (viewport-space)
-  const rainDrops = Array.from({ length: 34 }, () => ({
-    x: Math.random() * VIEW_W,
-    y: Math.random() * VIEW_H,
+  const rainDrops = Array.from({ length: 42 }, () => ({
+    x: Math.random() * WIDE_VIEW_W,
+    y: Math.random() * WIDE_VIEW_H,
     speed: 220 + Math.random() * 110,
     len: 8 + Math.random() * 6,
   }));
+
+  function setWideView(isWide) {
+    const nextW = isWide ? WIDE_VIEW_W : VIEW_W;
+    const nextH = isWide ? WIDE_VIEW_H : VIEW_H;
+    if (nextW === viewW && nextH === viewH) return;
+    viewW = nextW;
+    viewH = nextH;
+    canvas.width = viewW;
+    canvas.height = viewH;
+    camInitialized = false;
+    for (const d of rainDrops) {
+      d.x = Math.random() * viewW;
+      d.y = Math.random() * viewH;
+    }
+  }
 
   function snapCamera(player, scene) {
     const target = computeCameraTarget(player, scene);
@@ -99,29 +125,26 @@ export function createRenderer(canvas, assets) {
   }
 
   function computeCameraTarget(player, scene) {
-    if (scene === 'indoor') {
-      const worldW = INDOOR_COLS * TILE_SIZE;
-      const worldH = INDOOR_ROWS * TILE_SIZE;
-      return {
-        x: Math.round((worldW - VIEW_W) / 2),
-        y: Math.round((worldH - VIEW_H) / 2) - 8,
-      };
-    }
-    const worldW = OUTDOOR_COLS * TILE_SIZE;
-    const worldH = OUTDOOR_ROWS * TILE_SIZE;
+    const worldW = (scene === 'indoor' ? INDOOR_COLS : OUTDOOR_COLS) * TILE_SIZE;
+    const worldH = (scene === 'indoor' ? INDOOR_ROWS : OUTDOOR_ROWS) * TILE_SIZE;
     const px = (player.wx + 0.5) * TILE_SIZE;
     const py = (player.wy + 0.5) * TILE_SIZE;
-    return {
-      x: Math.max(0, Math.min(worldW - VIEW_W, px - VIEW_W / 2)),
-      y: Math.max(0, Math.min(worldH - VIEW_H, py - VIEW_H / 2)),
-    };
+    const tx =
+      worldW <= viewW
+        ? Math.round((worldW - viewW) / 2)
+        : Math.max(0, Math.min(worldW - viewW, px - viewW / 2));
+    const ty =
+      worldH <= viewH
+        ? Math.round((worldH - viewH) / 2) - 8
+        : Math.max(0, Math.min(worldH - viewH, py - viewH / 2));
+    return { x: tx, y: ty };
   }
 
   function clientToTile(clientX, clientY, scene) {
     const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
-    const vx = ((clientX - rect.left) / rect.width) * VIEW_W;
-    const vy = ((clientY - rect.top) / rect.height) * VIEW_H;
+    const vx = ((clientX - rect.left) / rect.width) * viewW;
+    const vy = ((clientY - rect.top) / rect.height) * viewH;
     const wx = vx + camX;
     const wy = vy + camY;
     const x = Math.floor(wx / TILE_SIZE);
@@ -178,11 +201,11 @@ export function createRenderer(canvas, assets) {
       for (const d of rainDrops) {
         d.x -= d.speed * 0.16 * cdt;
         d.y += d.speed * cdt;
-        if (d.y > VIEW_H + 10) {
+        if (d.y > viewH + 10) {
           d.y = -12;
-          d.x = Math.random() * (VIEW_W + 40);
+          d.x = Math.random() * (viewW + 40);
         }
-        if (d.x < -10) d.x = VIEW_W + 10;
+        if (d.x < -10) d.x = viewW + 10;
       }
     }
 
@@ -199,12 +222,14 @@ export function createRenderer(canvas, assets) {
           maxLife: 2.3,
         });
       }
+      const maxBx = (SAND_START_X - 1) * TILE_SIZE;
+      const maxBy = (OUTDOOR_ROWS - 2) * TILE_SIZE;
       for (const b of butterflies) {
         b.phase += cdt * 7;
         b.x += b.vx * cdt;
         b.y += (b.vy + Math.sin(b.phase * 0.5) * 12) * cdt;
-        if (b.x < 60 || b.x > 440) b.vx *= -1;
-        if (b.y < 140 || b.y > 540) b.vy *= -1;
+        if (b.x < 60 || b.x > maxBx) b.vx *= -1;
+        if (b.y < 140 || b.y > maxBy) b.vy *= -1;
       }
     }
 
@@ -269,8 +294,14 @@ export function createRenderer(canvas, assets) {
     const soilWet = assets.soil_tiles_wet || soilDry;
     const grassTileIdx = 47; // plain meadow grass in Honeybell blob47 atlas
 
-    for (let y = 0; y < OUTDOOR_ROWS; y++) {
-      for (let x = 0; x < OUTDOOR_COLS; x++) {
+    // Viewport culling for 60fps mobile scrolling on the large 34x34 world
+    const x0 = Math.max(0, Math.floor(camX / TILE_SIZE) - 1);
+    const x1 = Math.min(OUTDOOR_COLS - 1, Math.ceil((camX + viewW) / TILE_SIZE) + 1);
+    const y0 = Math.max(0, Math.floor(camY / TILE_SIZE) - 1);
+    const y1 = Math.min(OUTDOOR_ROWS - 1, Math.ceil((camY + viewH) / TILE_SIZE) + 1);
+
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
         const dx = x * TILE_SIZE;
         const dy = y * TILE_SIZE;
         const h = tileHash(x, y);
@@ -281,7 +312,7 @@ export function createRenderer(canvas, assets) {
             ctx.fillStyle = '#efd28f';
             ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
           }
-          const seaIdx = x === 15 ? blob47MaskToIndex(31) : 46;
+          const seaIdx = x === WATER_START_X ? blob47MaskToIndex(31) : 46;
           if (!drawBlob47Tile(assets.sea_tiles, seaIdx, dx, dy)) {
             ctx.fillStyle = '#38bcc7';
             ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
@@ -289,7 +320,7 @@ export function createRenderer(canvas, assets) {
           // Gentle shimmering wave glint lines
           const waveShift = Math.round(Math.sin(timeSec * 2.2 + y * 0.9 + x) * 3);
           ctx.fillStyle = 'rgba(220, 255, 255, 0.35)';
-          if (x === 15) {
+          if (x === WATER_START_X) {
             ctx.fillRect(dx + 4 + waveShift * 0.35, dy + 6, 2, 20);
           } else if (h % 3 === 0) {
             ctx.fillRect(dx + 6 + waveShift, dy + 14, 10, 2);
@@ -298,15 +329,23 @@ export function createRenderer(canvas, assets) {
         }
 
         if (isSandTile(x, y)) {
-          // Plain meadow grass base + seamless Blob47 beach sand edge (mask 31 = continuous vertical left shore)
-          if (!drawBlob47Tile(soilDry, grassTileIdx, dx, dy)) {
-            ctx.fillStyle = '#7fbf4b';
-            ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
-          }
-          const sandIdx = blob47MaskToIndex(31);
-          if (!drawBlob47Tile(assets.sand_tiles, sandIdx, dx, dy)) {
-            ctx.fillStyle = '#efd28f';
-            ctx.fillRect(dx + 4, dy, TILE_SIZE - 4, TILE_SIZE);
+          if (x === SAND_START_X) {
+            // Smooth meadow-to-sand vertical Blob47 left edge
+            if (!drawBlob47Tile(soilDry, grassTileIdx, dx, dy)) {
+              ctx.fillStyle = '#7fbf4b';
+              ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+            }
+            const sandIdx = blob47MaskToIndex(31);
+            if (!drawBlob47Tile(assets.sand_tiles, sandIdx, dx, dy)) {
+              ctx.fillStyle = '#efd28f';
+              ctx.fillRect(dx + 4, dy, TILE_SIZE - 4, TILE_SIZE);
+            }
+          } else {
+            // Wide inner golden sandy beach (full solid sand tile 46)
+            if (!drawBlob47Tile(assets.sand_tiles, 46, dx, dy)) {
+              ctx.fillStyle = '#efd28f';
+              ctx.fillRect(dx, dy, TILE_SIZE, TILE_SIZE);
+            }
           }
           continue;
         }
@@ -319,7 +358,7 @@ export function createRenderer(canvas, assets) {
 
         // Tiny scattered clovers / wildflowers on empty meadow tiles
         const soil = getSoilAt(state, x, y);
-        if (!soil && y >= 2 && y < OUTDOOR_ROWS - 1 && x >= 1 && x <= 13) {
+        if (!soil && y >= 2 && y < OUTDOOR_ROWS - 1 && x >= 1 && x < SAND_START_X) {
           if (h % 17 === 0 && assets.detail_daisy) {
             ctx.drawImage(assets.detail_daisy, dx + 8, dy + 10, 14, 14);
           } else if (h % 23 === 0 && assets.detail_clover) {
@@ -334,6 +373,7 @@ export function createRenderer(canvas, assets) {
     // Subtle organic Blob47 tilled farmland (auto-connected borders + wet soil tint!)
     const hasSoil = (tx, ty) => Boolean(getSoilAt(state, tx, ty));
     for (const soil of Object.values(state.soil)) {
+      if (soil.x < x0 || soil.x > x1 || soil.y < y0 || soil.y > y1) continue;
       const mask = computeBlob47Mask(hasSoil, soil.x, soil.y);
       const idx = blob47MaskToIndex(mask);
       const dx = soil.x * TILE_SIZE;
@@ -348,62 +388,65 @@ export function createRenderer(canvas, assets) {
       }
     }
 
-    // Stepping stones path from cottage door down toward garden
+    // Stepping stones paths across the farmstead, east promenade & south orchard
     if (assets.prop_stepping_stones) {
       for (const pt of PATH_STONES) {
+        if (pt.x < x0 || pt.x > x1 || pt.y < y0 || pt.y > y1) continue;
         ctx.drawImage(assets.prop_stepping_stones, pt.x * TILE_SIZE - 2, pt.y * TILE_SIZE - 2, 36, 36);
       }
     }
 
-    // Perimeter picket fences along top & bottom edges
+    // Perimeter picket fences along top & bottom edges (culled to visible X)
     if (assets.prop_picket_fence) {
-      for (let x = 1; x < 14; x++) {
-        ctx.drawImage(assets.prop_picket_fence, x * TILE_SIZE - 4, (OUTDOOR_ROWS - 1) * TILE_SIZE - 12, 40, 38);
+      const fx0 = Math.max(1, x0);
+      const fx1 = Math.min(SAND_START_X - 1, x1);
+      if (y1 >= OUTDOOR_ROWS - 2) {
+        for (let x = fx0; x <= fx1; x++) {
+          ctx.drawImage(assets.prop_picket_fence, x * TILE_SIZE - 4, (OUTDOOR_ROWS - 1) * TILE_SIZE - 12, 40, 38);
+        }
       }
-      for (let x = 1; x < 14; x++) {
-        if (x >= COTTAGE_RECT.x && x < COTTAGE_RECT.x + COTTAGE_RECT.w) continue;
-        ctx.drawImage(assets.prop_picket_fence, x * TILE_SIZE - 4, 0, 40, 36);
+      if (y0 <= 1) {
+        for (let x = fx0; x <= fx1; x++) {
+          if (x >= COTTAGE_RECT.x && x < COTTAGE_RECT.x + COTTAGE_RECT.w) continue;
+          ctx.drawImage(assets.prop_picket_fence, x * TILE_SIZE - 4, 0, 40, 36);
+        }
       }
     }
 
-    // Wooden fishing pier bridging beach (14,11) into ocean (15,11)
+    // Extended wooden fishing pier bridging beach (27,14) out into ocean (28..29,14)
     // Crop bottom planks region (y=80..128) of 128x128 pier.png so there is zero empty offset
     if (assets.prop_pier) {
-      ctx.drawImage(
-        assets.prop_pier,
-        0,
-        80,
-        128,
-        48,
-        Math.round(13.8 * TILE_SIZE),
-        Math.round(11 * TILE_SIZE - 4),
-        88,
-        38
-      );
+      const pierY = PIER_TILES[0].y;
+      const py = Math.round(pierY * TILE_SIZE - 4);
+      ctx.drawImage(assets.prop_pier, 0, 80, 128, 48, Math.round(26.7 * TILE_SIZE), py, 64, 38);
+      ctx.drawImage(assets.prop_pier, 0, 80, 128, 48, Math.round(28.3 * TILE_SIZE), py, 64, 38);
     }
 
-    // Rocking seaside sailboat moored offshore
+    // Rocking seaside sailboats moored offshore
     if (assets.sailboat) {
       const col = Math.floor(timeSec * 3.5) % BOAT_SHEET.frames;
-      const bob = Math.sin(timeSec * 2.1) * 2.5;
-      ctx.drawImage(
-        assets.sailboat,
-        col * BOAT_SHEET.cell,
-        0,
-        BOAT_SHEET.cell,
-        BOAT_SHEET.cell,
-        Math.round((BOAT_TILE.x - 1.0) * TILE_SIZE),
-        Math.round(BOAT_TILE.y * TILE_SIZE + bob),
-        92,
-        92
-      );
+      for (let i = 0; i < BOAT_TILES.length; i++) {
+        const bt = BOAT_TILES[i];
+        const bob = Math.sin(timeSec * 2.1 + i * 2.2) * 2.5;
+        ctx.drawImage(
+          assets.sailboat,
+          col * BOAT_SHEET.cell,
+          0,
+          BOAT_SHEET.cell,
+          BOAT_SHEET.cell,
+          Math.round((bt.x - 1.0) * TILE_SIZE),
+          Math.round(bt.y * TILE_SIZE + bob),
+          92,
+          92
+        );
+      }
     }
   }
 
   function drawIndoorRoom(state, timeSec) {
     // Cozy warm dark wood backdrop around the cottage room
     ctx.fillStyle = '#24140b';
-    ctx.fillRect(camX, camY, VIEW_W, VIEW_H);
+    ctx.fillRect(camX, camY, viewW, viewH);
 
     const wp = WALLPAPERS[state.indoorStyle.wallpaper] || WALLPAPERS.cream_wood;
     const fl = FLOORINGS[state.indoorStyle.flooring] || FLOORINGS.honey_plank;
@@ -433,7 +476,7 @@ export function createRenderer(canvas, assets) {
       ctx.fillRect(dx, 62, TILE_SIZE, 2);
     }
 
-    // Windows, wall clock & painting decorations
+    // Windows, wall clock & paintings across the spacious 15-wide cottage wall
     const sunset = isSunsetActive(state);
     const drawWin = (wx) => {
       if (assets.int_wall_window) {
@@ -446,8 +489,12 @@ export function createRenderer(canvas, assets) {
     };
     drawWin(3 * TILE_SIZE + 1);
     drawWin(7 * TILE_SIZE + 1);
+    drawWin(11 * TILE_SIZE + 1);
     if (assets.int_wall_clock) ctx.drawImage(assets.int_wall_clock, 5 * TILE_SIZE + 4, 16, 24, 24);
-    if (assets.int_painting) ctx.drawImage(assets.int_painting, 1 * TILE_SIZE + 6, 15, 28, 22);
+    if (assets.int_painting) {
+      ctx.drawImage(assets.int_painting, 1 * TILE_SIZE + 6, 15, 28, 22);
+      ctx.drawImage(assets.int_painting, 9 * TILE_SIZE + 4, 15, 28, 22);
+    }
 
     // Customizable Flooring rows 2..8
     for (let y = 2; y < INDOOR_ROWS - 1; y++) {
@@ -493,8 +540,13 @@ export function createRenderer(canvas, assets) {
     const itemId = state.selectedFurnitureId;
     const pulse = 0.2 + Math.sin(timeSec * 5) * 0.08;
 
-    for (let y = 1; y < rows - 1; y++) {
-      for (let x = 1; x < cols - 1; x++) {
+    const x0 = Math.max(1, Math.floor(camX / TILE_SIZE));
+    const x1 = Math.min(cols - 2, Math.ceil((camX + viewW) / TILE_SIZE));
+    const y0 = Math.max(1, Math.floor(camY / TILE_SIZE));
+    const y1 = Math.min(rows - 2, Math.ceil((camY + viewH) / TILE_SIZE));
+
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
         const dx = x * TILE_SIZE;
         const dy = y * TILE_SIZE;
         const valid = isDecoratableTile(state, scene, x, y, itemId);
@@ -1156,18 +1208,18 @@ export function createRenderer(canvas, assets) {
       const season = getSeason(state.day);
       if (season.tint) {
         ctx.fillStyle = season.tint;
-        ctx.fillRect(camX, camY, VIEW_W, VIEW_H);
+        ctx.fillRect(camX, camY, viewW, viewH);
       }
       if (state.weather === 'rain') {
         ctx.fillStyle = 'rgba(42, 74, 118, 0.16)';
-        ctx.fillRect(camX, camY, VIEW_W, VIEW_H);
+        ctx.fillRect(camX, camY, viewW, viewH);
       }
     }
 
     // Warm sunset atmosphere
     if (sunset) {
       ctx.fillStyle = scene === 'indoor' ? 'rgba(210, 108, 48, 0.14)' : 'rgba(235, 118, 44, 0.18)';
-      ctx.fillRect(camX, camY, VIEW_W, VIEW_H);
+      ctx.fillRect(camX, camY, viewW, viewH);
     }
   }
 
@@ -1176,8 +1228,13 @@ export function createRenderer(canvas, assets) {
     const pulse = 0.14 + (Math.sin(timeSec * 5) * 0.5 + 0.5) * 0.08;
     const outdoorFurn = getFurnitureList(state, 'outdoor');
 
-    for (let y = 7; y <= 16; y++) {
-      for (let x = 2; x <= 13; x++) {
+    const x0 = Math.max(FARM_BOUNDS.minX, Math.floor(camX / TILE_SIZE));
+    const x1 = Math.min(FARM_BOUNDS.maxX, Math.ceil((camX + viewW) / TILE_SIZE));
+    const y0 = Math.max(FARM_BOUNDS.minY, Math.floor(camY / TILE_SIZE));
+    const y1 = Math.min(FARM_BOUNDS.maxY, Math.ceil((camY + viewH) / TILE_SIZE));
+
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
         const weed = getWeedAt(state, x, y);
         const canTill = isFarmableMeadowTile(x, y) && !getSoilAt(state, x, y);
         if (!weed && !canTill) continue;
@@ -1191,6 +1248,71 @@ export function createRenderer(canvas, assets) {
         ctx.strokeRect(dx + 1.5, dy + 1.5, TILE_SIZE - 3, TILE_SIZE - 3);
       }
     }
+  }
+
+  function drawMiniMap(state, player, petRuntimes, timeSec) {
+    if (state.scene !== 'outdoor') return;
+    const cell = viewW >= WIDE_VIEW_W ? 2 : 1.6;
+    const mw = Math.round(OUTDOOR_COLS * cell);
+    const mh = Math.round(OUTDOOR_ROWS * cell);
+    const mx = viewW - mw - 7;
+    const my = viewH - mh - 28;
+
+    ctx.save();
+    ctx.globalAlpha = 0.86;
+    // Frame
+    ctx.fillStyle = '#3b2213';
+    ctx.fillRect(mx - 2, my - 2, mw + 4, mh + 4);
+    ctx.fillStyle = '#e8b76e';
+    ctx.fillRect(mx - 1, my - 1, mw + 2, mh + 2);
+
+    // Meadow, golden sand strip, turquoise sea
+    ctx.fillStyle = '#6db342';
+    ctx.fillRect(mx, my, Math.round(SAND_START_X * cell), mh);
+    ctx.fillStyle = '#efd28f';
+    ctx.fillRect(mx + Math.round(SAND_START_X * cell), my, Math.round((WATER_START_X - SAND_START_X) * cell), mh);
+    ctx.fillStyle = '#38bcc7';
+    ctx.fillRect(mx + Math.round(WATER_START_X * cell), my, mw - Math.round(WATER_START_X * cell), mh);
+
+    // Tilled soil patches
+    ctx.fillStyle = '#8b5126';
+    for (const s of Object.values(state.soil)) {
+      ctx.fillRect(mx + Math.round(s.x * cell), my + Math.round(s.y * cell), Math.max(2, Math.ceil(cell)), Math.max(2, Math.ceil(cell)));
+    }
+
+    // Cottage & fishing pier
+    ctx.fillStyle = '#f2a83b';
+    ctx.fillRect(
+      mx + Math.round(COTTAGE_RECT.x * cell),
+      my + Math.round(COTTAGE_RECT.y * cell),
+      Math.round(COTTAGE_RECT.w * cell),
+      Math.round(COTTAGE_RECT.h * cell)
+    );
+    ctx.fillStyle = '#b5743c';
+    ctx.fillRect(
+      mx + Math.round(PIER_TILES[0].x * cell),
+      my + Math.round(PIER_TILES[0].y * cell),
+      Math.round(PIER_TILES.length * cell),
+      Math.max(2, Math.round(cell))
+    );
+
+    // Pet dots
+    ctx.fillStyle = '#ffe56b';
+    for (const pet of state.pets) {
+      const rt = petRuntimes.get(pet.id);
+      if (!rt) continue;
+      ctx.fillRect(mx + Math.round(rt.wx * cell), my + Math.round(rt.wy * cell), 3, 3);
+    }
+
+    // Pulsing farmer marker
+    const pulse = Math.sin(timeSec * 6) > 0;
+    const px = mx + Math.round(player.wx * cell);
+    const py = my + Math.round(player.wy * cell);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(px - 1, py - 1, 5, 5);
+    ctx.fillStyle = pulse ? '#e63946' : '#ff6b6b';
+    ctx.fillRect(px, py, 3, 3);
+    ctx.restore();
   }
 
   function render(state, player, petRuntimes, activeTab, timeSec, dt) {
@@ -1212,7 +1334,7 @@ export function createRenderer(canvas, assets) {
     const sunset = isSunsetActive(state);
 
     ctx.fillStyle = '#24140b';
-    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    ctx.fillRect(0, 0, viewW, viewH);
 
     ctx.save();
     ctx.translate(-Math.round(camX), -Math.round(camY));
@@ -1241,14 +1363,17 @@ export function createRenderer(canvas, assets) {
       ctx.stroke();
     }
 
+    drawMiniMap(state, player, petRuntimes, timeSec);
+
     if (fadeAlpha > 0.01) {
       ctx.fillStyle = `rgba(22, 12, 8, ${fadeAlpha.toFixed(3)})`;
-      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+      ctx.fillRect(0, 0, viewW, viewH);
     }
   }
 
   return {
     render,
+    setWideView,
     snapCamera,
     setFade,
     setTapReticle,

@@ -53,6 +53,7 @@ import {
   SHIPPING_BIN_TILE,
   SIGNPOST_TILE,
   COOP_EGG_TILES,
+  SAND_START_X,
   BEACH_SPAWN_ROWS,
   isOutdoorFixedSolid,
   isFarmableMeadowTile,
@@ -167,7 +168,7 @@ export function spawnBeachItems(state, rng = Math.random) {
     const rIdx = Math.floor(rng() * freeRows.length);
     const y = freeRows.splice(rIdx, 1)[0];
     const itemId = rng() < 0.6 ? 'seashell' : 'starfish';
-    state.beachItems.push({ x: 14, y, itemId });
+    state.beachItems.push({ x: SAND_START_X + 1, y, itemId });
     added++;
   }
   return added;
@@ -211,8 +212,9 @@ export function createInitialState(now = Date.now()) {
     hasCoop: false,
     coopEggs: [], // [{ x, y }]
     beachItems: [
-      { x: 14, y: 8, itemId: 'seashell' },
-      { x: 14, y: 14, itemId: 'starfish' },
+      { x: SAND_START_X + 1, y: 8, itemId: 'seashell' },
+      { x: SAND_START_X + 1, y: 18, itemId: 'starfish' },
+      { x: SAND_START_X + 1, y: 25, itemId: 'seashell' },
     ],
     dailyOrders: [
       { id: 'ord_1_1', villager: '阿梅', itemId: 'carrot', qty: 1, rewardCoins: 58, rewardStamina: 15, done: false },
@@ -263,6 +265,7 @@ export function createInitialState(now = Date.now()) {
     dayMode: 'day', // 'day' | 'sunset' | 'auto'
     soundEnabled: true,
     joystickEnabled: false,
+    wideView: true,
     stats: {
       harvested: 0,
       fishCaught: 0,
@@ -349,7 +352,7 @@ export function isDecoratableTile(state, scene, x, y, itemId = null) {
     if (x === WELL_TILE.x && y === WELL_TILE.y + 1) return false;
     if (x === SHIPPING_BIN_TILE.x && y === SHIPPING_BIN_TILE.y + 1) return false;
     if (x === SIGNPOST_TILE.x && y === SIGNPOST_TILE.y + 1) return false;
-    if (x >= 14) return false;
+    if (x >= SAND_START_X) return false;
     // Sprinkler can be placed on tilled OR meadow tile; normal furniture cannot block planted crops
     const soil = getSoilAt(state, x, y);
     if (soil && !(def && def.isSprinkler && !soil.cropId)) return false;

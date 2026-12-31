@@ -34,11 +34,12 @@ export function findPath(startX, startY, goalX, goalY, cols, rows, isWalkableFn,
   }
 
   const queue = [{ x: sx, y: sy }];
+  let head = 0;
   const cameFrom = new Map();
   cameFrom.set(`${sx},${sy}`, null);
 
-  while (queue.length > 0) {
-    const cur = queue.shift();
+  while (head < queue.length) {
+    const cur = queue[head++];
     const ck = `${cur.x},${cur.y}`;
     if ((targetSet && targetSet.has(ck)) || (!targetSet && cur.x === gx && cur.y === gy)) {
       const path = [];

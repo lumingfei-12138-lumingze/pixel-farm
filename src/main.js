@@ -116,6 +116,7 @@ let state = loadFromLocalStorage(Date.now()) || createInitialState(Date.now());
 audio.setEnabled(state.soundEnabled);
 
 let player = createPlayerRuntime(state);
+renderer.setWideView(state.wideView !== false);
 renderer.snapCamera(player, state.scene);
 
 const petRuntimes = new Map();
@@ -156,6 +157,7 @@ const elWater = document.getElementById('hud-water');
 const elBtnSound = document.getElementById('btn-sound');
 const elBtnScene = document.getElementById('btn-scene-switch');
 const elBtnOrders = document.getElementById('btn-orders');
+const elBtnZoom = document.getElementById('btn-zoom');
 const elBtnJoy = document.getElementById('btn-joy-toggle');
 const elJoy = document.getElementById('virtual-joy');
 const elJoyKnob = document.getElementById('joy-knob');
@@ -222,6 +224,11 @@ function updateHud() {
     const readyOrder = (state.dailyOrders || []).some((o) => canFulfillOrder(state, o));
     elBtnOrders.classList.toggle('has-ready', readyOrder);
     elBtnOrders.textContent = readyOrder ? '📋 交付!' : '📋 订单';
+  }
+  if (elBtnZoom) {
+    const isWide = state.wideView !== false;
+    elBtnZoom.textContent = isWide ? '🔍 近景' : '🔍 广角';
+    elBtnZoom.classList.toggle('active', isWide);
   }
   elBtnJoy.classList.toggle('active', state.joystickEnabled);
   elJoy.classList.toggle('hidden', !state.joystickEnabled);
@@ -958,6 +965,7 @@ function renderModal() {
     }
     state = res.state;
     player = createPlayerRuntime(state);
+    renderer.setWideView(state.wideView !== false);
     renderer.snapCamera(player, state.scene);
     syncPetRuntimes();
     audio.setEnabled(state.soundEnabled);
@@ -977,6 +985,7 @@ function renderModal() {
     clearLocalStorage();
     state = createInitialState(Date.now());
     player = createPlayerRuntime(state);
+    renderer.setWideView(state.wideView !== false);
     renderer.snapCamera(player, state.scene);
     syncPetRuntimes();
     persist();
@@ -1549,6 +1558,18 @@ elBtnSound.addEventListener('click', () => {
   persist();
   updateHud();
 });
+
+if (elBtnZoom) {
+  elBtnZoom.addEventListener('click', () => {
+    audio.play('click');
+    state.wideView = !(state.wideView !== false);
+    renderer.setWideView(state.wideView);
+    renderer.snapCamera(player, state.scene);
+    showToast(state.wideView ? '已切换【广角视野】' : '已切换【近景视野】');
+    persist();
+    updateHud();
+  });
+}
 
 elBtnJoy.addEventListener('click', () => {
   audio.play('click');

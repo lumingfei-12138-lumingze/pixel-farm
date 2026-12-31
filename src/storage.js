@@ -9,10 +9,15 @@ import {
   OUTFITS,
   PET_SPECIES,
   MAX_PETS,
+  OUTDOOR_COLS,
+  OUTDOOR_ROWS,
+  INDOOR_COLS,
+  INDOOR_ROWS,
   SAVE_VERSION,
   SAVE_KEY,
   SAVE_PREFIX,
 } from './config.js';
+import { SAND_START_X, FISH_SPOT_TILE } from './maps.js';
 import { createInitialState, syncOfflineProgress, parseBagKey, tileKey } from './state.js';
 
 function clamp(val, min, max, fallback) {
@@ -62,7 +67,7 @@ export function validateAndSanitizeState(raw, now = Date.now()) {
       if (!s || typeof s !== 'object') continue;
       const x = Math.floor(s.x);
       const y = Math.floor(s.y);
-      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x >= 18 || y < 0 || y >= 20) continue;
+      if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x >= OUTDOOR_COLS || y < 0 || y >= OUTDOOR_ROWS) continue;
       const validCrop = typeof s.cropId === 'string' && CROPS[s.cropId] ? s.cropId : null;
       soil[tileKey(x, y)] = {
         x,
@@ -93,13 +98,15 @@ export function validateAndSanitizeState(raw, now = Date.now()) {
   // Furniture placed
   const cleanFurnList = (arr, scene) => {
     if (!Array.isArray(arr)) return [];
+    const maxX = scene === 'indoor' ? INDOOR_COLS - 2 : OUTDOOR_COLS - 2;
+    const maxY = scene === 'indoor' ? INDOOR_ROWS - 2 : OUTDOOR_ROWS - 2;
     return arr
       .filter((f) => f && typeof f === 'object' && FURNITURE[f.itemId] && FURNITURE[f.itemId].scene === scene)
       .map((f, i) => ({
         uid: typeof f.uid === 'string' && f.uid ? f.uid : `f_${scene}_${i + 1}`,
         itemId: f.itemId,
-        x: Math.floor(clamp(f.x, 0, 20, 4)),
-        y: Math.floor(clamp(f.y, 0, 20, 4)),
+        x: Math.floor(clamp(f.x, 1, maxX, 4)),
+        y: Math.floor(clamp(f.y, 1, maxY, 4)),
       }));
   };
 
@@ -166,10 +173,10 @@ export function validateAndSanitizeState(raw, now = Date.now()) {
   const beachItems = Array.isArray(raw.beachItems)
     ? raw.beachItems
         .filter((it) => it && typeof it === 'object' && getItemInfo(it.itemId))
-        .slice(0, 6)
+        .slice(0, 8)
         .map((it) => ({
-          x: 14,
-          y: Math.floor(clamp(it.y, 6, 16, 8)),
+          x: SAND_START_X + 1,
+          y: Math.floor(clamp(it.y, 4, OUTDOOR_ROWS - 3, 8)),
           itemId: it.itemId,
         }))
     : base.beachItems;
@@ -227,8 +234,8 @@ export function validateAndSanitizeState(raw, now = Date.now()) {
     fertilizer: Math.floor(clamp(raw.fertilizer, 0, 999, base.fertilizer)),
     scene,
     playerTile: {
-      x: Math.floor(clamp(raw.playerTile?.x, 1, scene === 'indoor' ? 9 : 15, base.playerTile.x)),
-      y: Math.floor(clamp(raw.playerTile?.y, 2, scene === 'indoor' ? 8 : 17, base.playerTile.y)),
+      x: Math.floor(clamp(raw.playerTile?.x, 1, scene === 'indoor' ? INDOOR_COLS - 2 : FISH_SPOT_TILE.x, base.playerTile.x)),
+      y: Math.floor(clamp(raw.playerTile?.y, 2, scene === 'indoor' ? INDOOR_ROWS - 2 : OUTDOOR_ROWS - 2, base.playerTile.y)),
     },
     soil,
     weeds,
@@ -259,6 +266,7 @@ export function validateAndSanitizeState(raw, now = Date.now()) {
     dayMode: ['day', 'sunset', 'auto'].includes(raw.dayMode) ? raw.dayMode : 'day',
     soundEnabled: typeof raw.soundEnabled === 'boolean' ? raw.soundEnabled : true,
     joystickEnabled: typeof raw.joystickEnabled === 'boolean' ? raw.joystickEnabled : false,
+    wideView: typeof raw.wideView === 'boolean' ? raw.wideView : true,
     stats: {
       harvested: Math.floor(clamp(raw.stats?.harvested, 0, 9999999, 0)),
       fishCaught: Math.floor(clamp(raw.stats?.fishCaught, 0, 9999999, 0)),
